@@ -1,0 +1,43 @@
+name: Release Packaging
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  package:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            artifact: sfxcraft-windows-x64.zip
+            bin: target/release/sfxcraft.exe
+          - os: macos-latest
+            artifact: sfxcraft-macos-universal.tar.gz
+            bin: target/release/sfxcraft
+          - os: ubuntu-latest
+            artifact: sfxcraft-linux-x64.tar.gz
+            bin: target/release/sfxcraft
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux audio/GUI deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+      - run: cargo build --release
+      - name: Package binary
+        shell: bash
+        run: |
+          mkdir -p release_pkg
+          cp "${{ matrix.bin }}" release_pkg/
+          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+            7z a "${{ matrix.artifact }}" ./release_pkg/*
+          else
+            tar -czf "${{ matrix.artifact }}" -C release_pkg .
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}

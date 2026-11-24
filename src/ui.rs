@@ -1,0 +1,2583 @@
+use egui::{
+    Align, Color32, FontId, Frame, Id, Key, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense,
+    Shape, Stroke, Ui, Vec2,
+};
+use sfxcraft_audio::{
+    decode_sound_item, platform_audio_backend_name, scan_local_folder, AudioEngine,
+};
+use sfxcraft_core::*;
+use sfxcraft_dsp::{export_wav, DecodedAudio, MidiNoteEvent, WaveformData};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+
+// Exact palette extracted from styleSheetHardcodedModern.pyc @ 0x26e27ba
+pub const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 16, 16);     // #101010
+pub const BG_TOPBAR: Color32 = Color32::from_rgb(20, 20, 20);      // #141414
+pub const BG_MAIN: Color32 = Color32::from_rgb(24, 24, 24);        // #181818
+pub const BG_CARD: Color32 = Color32::from_rgb(32, 32, 32);        // #202020
+pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(45, 46, 46);  // #2D2E2E
+pub const BG_PILL_ACTIVE: Color32 = Color32::from_rgb(61, 61, 61); // #3d3d3d
+pub const BG_PLAYER: Color32 = Color32::from_rgb(18, 18, 20);
+pub const ACCENT_BLUE: Color32 = Color32::from_rgb(15, 97, 235);   // #0F61EB
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(235, 235, 238);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(152, 152, 158);
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(104, 104, 110);
+pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(45, 46, 46);  // #2D2E2E
+
+pub struct SFXCraftApp {
+    pub sounds: Vec<SoundItem>,
+    pub settings: AppSettings,
+    pub starred_ids: HashSet<String>,
+    pub collections: Vec<UserCollection>,
+    pub curated: Vec<CuratedCollection>,
+    pub local_folders: Vec<PathBuf>,
+    pub enabled_packs: HashMap<String, bool>,
+    pub expanded_packs: HashSet<String>,
+    pub search_history: Vec<String>,
+    pub search_history_open: bool,
+
+    pub tabs: Vec<BrowserTab>,
+    pub active_tab: usize,
+    pub next_tab_id: usize,
+
+    pub sort_col: SortColumn,
+    pub sort_asc: bool,
+    pub regex_search_mode: bool,
+    pub settings_filter: String,
+    pub show_waveform_panel: bool,
+    pub show_new_collection_modal: bool,
+    pub new_collection_name: String,
+    pub new_collection_color_idx: usize,
+    pub status_toast: Option<(String, f64)>,
+
+    // Active selection & playback DSP state
+    pub selected_sound_id: Option<String>,
+    pub active_decoded: Option<DecodedAudio>,
+    pub active_waveform: Option<WaveformData>,
+    pub sel_start_norm: f32,
+    pub sel_end_norm: f32,
+    pub drag_anchor_norm: Option<f32>,
+    pub pitch_semitones: f32,
+    pub gain_db: f32,
+    pub reverse_playback: bool,
+    pub channel_mode: ChannelMode,
+    pub audio: AudioEngine,
+
+    // Screenshot automation mode
+    pub screenshot_path: Option<PathBuf>,
+    pub frame_count: u32,
+    pub screenshot_requested: bool,
+}
+
+impl SFXCraftApp {
+    pub fn new(screenshot_path: Option<PathBuf>, initial_view: Option<String>) -> Self {
+        let state_path = Self::state_file_path();
+        let persisted: PersistedState = if screenshot_path.is_none() {
+            std::fs::read_to_string(&state_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default()
+        } else {
+            PersistedState::default()
+        };
+
+        let mut sounds = build_demo_library();
+        for folder in &persisted.local_folders {
+            if folder.exists() {
+                sounds.extend(scan_local_folder(folder));
+            }
+        }
+
+        let mut enabled_packs = HashMap::new();
+        let mut expanded_packs = HashSet::new();
+        for s in &sounds {
+            enabled_packs.entry(s.pack_name.clone()).or_insert(true);
+        }
+        expanded_packs.insert("UI & Interface Essentials".to_string());
+        expanded_packs.insert("Combat & Weapon Foley".to_string());
+
+        let collections = if persisted.collections.is_empty() {
+            default_collections()
+        } else {
+            persisted.collections
+        };
+        let starred_ids = if persisted.starred_ids.is_empty() {
+            default_starred_ids()
+        } else {
+            persisted.starred_ids
+        };
+
+        let start_view = match initial_view.as_deref() {
+            Some("home") => (ViewKind::Home, "Home".to_string()),
+            Some("starred") => (ViewKind::Starred, "Starred".to_string()),
+            Some("curated") => (ViewKind::CuratedCollectionsGrid, "Curated Collections".to_string()),
+            Some("collections") => (ViewKind::MyCollectionsGrid, "My Collections".to_string()),
+            Some("settings") => (ViewKind::Settings(SettingsSection::Playback), "Settings".to_string()),
+            _ => (
+                ViewKind::Subfolder {
+                    pack: "UI & Interface Essentials".to_string(),
+                    subfolder: "Actions".to_string(),
+                },
+                "Actions".to_string(),
+            ),
+        };
+
+        let tabs = vec![
+            BrowserTab {
+                id: 1,
+                title: start_view.1,
+                view: start_view.0,
+                search_query: String::new(),
+            },
+            BrowserTab {
+                id: 2,
+                title: "Starred".to_string(),
+                view: ViewKind::Starred,
+                search_query: String::new(),
+            },
+        ];
+
+        let mut app = Self {
+            sounds,
+            settings: persisted.settings,
+            starred_ids,
+            collections,
+            curated: curated_collections(),
+            local_folders: persisted.local_folders,
+            enabled_packs,
+            expanded_packs,
+            search_history: if persisted.search_history.is_empty() {
+                vec!["button".into(), "dagger".into(), "coin".into(), "rain".into()]
+            } else {
+                persisted.search_history
+            },
+            search_history_open: false,
+            tabs,
+            active_tab: 0,
+            next_tab_id: 3,
+            sort_col: SortColumn::Name,
+            sort_asc: true,
+            regex_search_mode: false,
+            settings_filter: String::new(),
+            show_waveform_panel: true,
+            show_new_collection_modal: false,
+            new_collection_name: String::new(),
+            new_collection_color_idx: 0,
+            status_toast: None,
+            selected_sound_id: None,
+            active_decoded: None,
+            active_waveform: None,
+            sel_start_norm: 0.0,
+            sel_end_norm: 1.0,
+            drag_anchor_norm: None,
+            pitch_semitones: 0.0,
+            gain_db: 0.0,
+            reverse_playback: false,
+            channel_mode: ChannelMode::Stereo,
+            audio: AudioEngine::new(),
+            screenshot_path,
+            frame_count: 0,
+            screenshot_requested: false,
+        };
+
+        // Pre-select the first sound (without playing audio in screenshot mode) so the waveform is live immediately
+        if let Some(first_id) = app.sounds.first().map(|s| s.id.clone()) {
+            app.select_sound(&first_id, false);
+        }
+
+        app
+    }
+
+    fn state_file_path() -> PathBuf {
+        let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+        p.pop();
+        p.push("sfxcraft_state.json");
+        p
+    }
+
+    pub fn save_state(&self) {
+        if self.screenshot_path.is_some() {
+            return;
+        }
+        let persisted = PersistedState {
+            settings: self.settings.clone(),
+            starred_ids: self.starred_ids.clone(),
+            collections: self.collections.clone(),
+            local_folders: self.local_folders.clone(),
+            search_history: self.search_history.clone(),
+        };
+        if let Ok(json) = serde_json::to_string_pretty(&persisted) {
+            let _ = std::fs::write(Self::state_file_path(), json);
+        }
+    }
+
+    pub fn set_toast(&mut self, msg: impl Into<String>, now: f64) {
+        self.status_toast = Some((msg.into(), now + 3.5));
+    }
+
+    pub fn current_tab(&self) -> &BrowserTab {
+        &self.tabs[self.active_tab.min(self.tabs.len() - 1)]
+    }
+
+    pub fn current_tab_mut(&mut self) -> &mut BrowserTab {
+        let idx = self.active_tab.min(self.tabs.len() - 1);
+        &mut self.tabs[idx]
+    }
+
+    pub fn navigate_current_tab(&mut self, view: ViewKind, title: impl Into<String>) {
+        let tab = self.current_tab_mut();
+        tab.view = view;
+        tab.title = title.into();
+    }
+
+    pub fn open_new_tab(&mut self, view: ViewKind, title: impl Into<String>) {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        self.tabs.push(BrowserTab {
+            id,
+            title: title.into(),
+            view,
+            search_query: String::new(),
+        });
+        self.active_tab = self.tabs.len() - 1;
+    }
+
+    pub fn select_sound(&mut self, sound_id: &str, trigger_autoplay: bool) {
+        let Some(item) = self.sounds.iter().find(|s| s.id == sound_id).cloned() else {
+            return;
+        };
+        self.selected_sound_id = Some(item.id.clone());
+        if self.settings.reset_pitch_on_new_file {
+            self.pitch_semitones = 0.0;
+        }
+        if self.settings.reset_channel_on_new_file {
+            self.channel_mode = ChannelMode::Stereo;
+        }
+        self.reverse_playback = false;
+        self.sel_start_norm = 0.0;
+        self.sel_end_norm = 1.0;
+
+        match decode_sound_item(&item) {
+            Ok(decoded) => {
+                let wf = decoded.build_waveform(320);
+                let start = if self.settings.start_from_first_transient {
+                    wf.first_transient_norm
+                } else {
+                    0.0
+                };
+                self.audio.current_playhead_norm = start;
+                self.active_decoded = Some(decoded);
+                self.active_waveform = Some(wf);
+                if trigger_autoplay && self.settings.autoplay {
+                    self.play_active_from(start);
+                }
+            }
+            Err(_) => {
+                self.active_decoded = None;
+                self.active_waveform = None;
+            }
+        }
+    }
+
+    pub fn play_active_from(&mut self, start_norm: f32) {
+        let Some(decoded) = self.active_decoded.clone() else {
+            return;
+        };
+        let s0 = start_norm.clamp(self.sel_start_norm, (self.sel_end_norm - 0.01).max(0.0));
+        self.audio.play_processed(
+            &decoded,
+            s0,
+            self.sel_end_norm,
+            self.pitch_semitones,
+            self.gain_db,
+            self.reverse_playback,
+            self.channel_mode,
+            self.settings.loop_playback,
+        );
+    }
+
+    pub fn toggle_play_pause(&mut self) {
+        if self.audio.is_playing {
+            self.audio.stop();
+        } else {
+            let start = if self.settings.play_from_last_playhead {
+                self.audio.current_playhead_norm
+            } else if self.settings.start_from_first_transient && self.sel_start_norm <= 0.001 {
+                self.active_waveform
+                    .as_ref()
+                    .map(|w| w.first_transient_norm)
+                    .unwrap_or(0.0)
+            } else {
+                self.sel_start_norm
+            };
+            self.play_active_from(start);
+        }
+    }
+
+    pub fn add_local_folder_dialog(&mut self, now: f64) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("Add Local Sound Library Folder")
+            .pick_folder()
+        {
+            if !self.local_folders.contains(&folder) {
+                let scanned = scan_local_folder(&folder);
+                let count = scanned.len();
+                for s in &scanned {
+                    self.enabled_packs.entry(s.pack_name.clone()).or_insert(true);
+                }
+                if let Some(pack_name) = folder.file_name().and_then(|s| s.to_str()) {
+                    self.expanded_packs.insert(pack_name.to_string());
+                }
+                self.sounds.extend(scanned);
+                self.local_folders.push(folder);
+                self.save_state();
+                self.set_toast(format!("Added folder with {} audio files", count), now);
+            } else {
+                self.set_toast("That folder is already in your library", now);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.set_toast("Local folder scanning is available on desktop builds", now);
+    }
+
+    pub fn trigger_midi_note(&mut self, note: u8, velocity: u8) {
+        let ev = MidiNoteEvent {
+            channel: 0,
+            note,
+            velocity,
+        };
+        self.pitch_semitones = ev.semitone_offset_from_c4().clamp(-24.0, 24.0);
+        self.gain_db = ev.velocity_gain_db().clamp(-24.0, 12.0);
+        self.play_active_from(self.sel_start_norm);
+    }
+
+    pub fn export_active_sound(&mut self, now: f64) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.set_toast("WAV file export is available on desktop builds", now);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+        let Some(sound_id) = self.selected_sound_id.clone() else {
+            return;
+        };
+        let Some(item) = self.sounds.iter().find(|s| s.id == sound_id).cloned() else {
+            return;
+        };
+        let Some(decoded) = self.active_decoded.clone() else {
+            return;
+        };
+
+        let mut base = if self.settings.force_ucs_naming {
+            format!("{}_{}", item.ucs_code, item.name)
+        } else {
+            item.name.clone()
+        };
+        if self.settings.export_prefix_enabled && !self.settings.export_prefix.is_empty() {
+            base = format!("{}{}", self.settings.export_prefix, base);
+        }
+        if self.settings.export_suffix_enabled && !self.settings.export_suffix.is_empty() {
+            base = format!("{}{}", base, self.settings.export_suffix);
+        }
+        if self.settings.export_replace_spaces {
+            base = base
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+                .collect();
+        }
+        if base.len() > self.settings.export_max_len {
+            base.truncate(self.settings.export_max_len);
+        }
+        let suggested = format!("{}.wav", base);
+
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Export Processed Sound (WAV)")
+            .set_file_name(&suggested)
+            .add_filter("WAV Audio", &["wav"])
+            .save_file()
+        {
+            let norm_target = match self.settings.export_gain_mode {
+                ExportGainMode::Off => None,
+                ExportGainMode::NormalizeMinus1dB => Some(-1.0),
+                ExportGainMode::Normalize0dB => Some(0.0),
+                ExportGainMode::ApplyPlayerGain => None,
+            };
+            let gain = match self.settings.export_gain_mode {
+                ExportGainMode::ApplyPlayerGain => self.gain_db,
+                _ => 0.0,
+            };
+            let processed = decoded.process_region(
+                self.sel_start_norm,
+                self.sel_end_norm,
+                self.pitch_semitones,
+                gain,
+                self.reverse_playback,
+                self.channel_mode,
+                norm_target,
+            );
+            match export_wav(&processed, &path) {
+                Ok(()) => self.set_toast(format!("Exported {}", path.display()), now),
+                Err(e) => self.set_toast(format!("Export failed: {}", e), now),
+            }
+        }
+        }
+    }
+
+    pub fn filtered_sounds(&self) -> Vec<usize> {
+        let tab = self.current_tab();
+        let q = tab.search_query.trim().to_ascii_lowercase();
+        let terms: Vec<&str> = q.split_whitespace().collect();
+
+        let mut indices: Vec<usize> = self
+            .sounds
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                let view_ok = match &tab.view {
+                    ViewKind::AllLocal => *self.enabled_packs.get(&s.pack_name).unwrap_or(&true),
+                    ViewKind::Pack(p) => s.pack_name == *p,
+                    ViewKind::Subfolder { pack, subfolder } => {
+                        s.pack_name == *pack && s.subfolder == *subfolder
+                    }
+                    ViewKind::Starred => self.starred_ids.contains(&s.id),
+                    ViewKind::UserCollection(cid) => self
+                        .collections
+                        .iter()
+                        .find(|c| c.id == *cid)
+                        .map(|c| c.sound_ids.contains(&s.id))
+                        .unwrap_or(false),
+                    ViewKind::CuratedCollection(cid) => self
+                        .curated
+                        .iter()
+                        .find(|c| c.id == cid.as_str())
+                        .map(|c| {
+                            let hay = format!(
+                                "{} {} {} {}",
+                                s.name, s.description, s.category, s.library_path
+                            )
+                            .to_ascii_lowercase();
+                            c.keywords.iter().any(|kw| hay.contains(kw))
+                        })
+                        .unwrap_or(false),
+                    _ => true,
+                };
+                if !view_ok {
+                    return false;
+                }
+                if terms.is_empty() {
+                    return true;
+                }
+                let hay = format!(
+                    "{} {} {} {} {} {}",
+                    s.name, s.description, s.category, s.library_path, s.ucs_code, s.file_format
+                )
+                .to_ascii_lowercase();
+                terms.iter().all(|t| {
+                    if let Some(neg) = t.strip_prefix('-') {
+                        !neg.is_empty() && !hay.contains(neg)
+                    } else {
+                        hay.contains(t)
+                    }
+                })
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        indices.sort_by(|&a, &b| {
+            let sa = &self.sounds[a];
+            let sb = &self.sounds[b];
+            let ord = match self.sort_col {
+                SortColumn::Name => sa.name.to_lowercase().cmp(&sb.name.to_lowercase()),
+                SortColumn::Duration => sa
+                    .duration_secs
+                    .partial_cmp(&sb.duration_secs)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+                SortColumn::Format => sa.format_label().cmp(&sb.format_label()),
+                SortColumn::Channels => sa.channels.cmp(&sb.channels),
+                SortColumn::Library => sa.library_path.cmp(&sb.library_path),
+                SortColumn::Category => sa.category.cmp(&sb.category),
+            };
+            if self.sort_asc {
+                ord
+            } else {
+                ord.reverse()
+            }
+        });
+
+        indices
+    }
+
+    pub fn pack_tree(&self) -> BTreeMap<String, Vec<String>> {
+        let mut tree: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for s in &self.sounds {
+            let entry = tree.entry(s.pack_name.clone()).or_default();
+            if !entry.contains(&s.subfolder) {
+                entry.push(s.subfolder.clone());
+            }
+        }
+        for subs in tree.values_mut() {
+            subs.sort();
+        }
+        tree
+    }
+
+    pub fn configure_visuals(ctx: &egui::Context) {
+        let mut style = (*ctx.style()).clone();
+        style.visuals = egui::Visuals::dark();
+        style.visuals.panel_fill = BG_MAIN;
+        style.visuals.window_fill = BG_CARD;
+        style.visuals.extreme_bg_color = BG_SIDEBAR;
+        style.visuals.faint_bg_color = Color32::from_rgb(31, 31, 34);
+        style.visuals.selection.bg_fill = ACCENT_BLUE;
+        style.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
+        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        style.visuals.widgets.noninteractive.bg_fill = BG_CARD;
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(44, 44, 48);
+        style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 56, 62);
+        style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        style.visuals.widgets.active.bg_fill = ACCENT_BLUE;
+        style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        style.visuals.widgets.inactive.rounding = Rounding::same(4.0);
+        style.visuals.widgets.hovered.rounding = Rounding::same(4.0);
+        style.visuals.widgets.active.rounding = Rounding::same(4.0);
+        style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        ctx.set_style(style);
+    }
+
+    pub fn ui_frame(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+
+        // Audio playback tick + autoplay next
+        let finished = self.audio.tick();
+        if self.audio.is_playing {
+            ctx.request_repaint();
+        }
+        if finished && self.settings.autoplay_next_file {
+            self.step_selection(1);
+        }
+
+        // Keyboard shortcuts (when not typing in a text box)
+        if !ctx.wants_keyboard_input() {
+            let mut action_play = false;
+            let mut action_step: i32 = 0;
+            let mut action_star = false;
+            let mut action_loop = false;
+            let mut action_rev = false;
+            let mut midi_note: Option<u8> = None;
+            ctx.input(|i| {
+                if i.key_pressed(Key::Space) {
+                    action_play = true;
+                }
+                if i.key_pressed(Key::ArrowDown) {
+                    action_step = 1;
+                }
+                if i.key_pressed(Key::ArrowUp) {
+                    action_step = -1;
+                }
+                if i.key_pressed(Key::S) {
+                    action_star = true;
+                }
+                if i.key_pressed(Key::L) {
+                    action_loop = true;
+                }
+                if i.key_pressed(Key::R) {
+                    action_rev = true;
+                }
+                if i.key_pressed(Key::Num1) {
+                    midi_note = Some(55); // G3
+                } else if i.key_pressed(Key::Num2) {
+                    midi_note = Some(60); // C4
+                } else if i.key_pressed(Key::Num3) {
+                    midi_note = Some(64); // E4
+                } else if i.key_pressed(Key::Num4) {
+                    midi_note = Some(67); // G4
+                } else if i.key_pressed(Key::Num5) {
+                    midi_note = Some(72); // C5
+                }
+            });
+            if let Some(n) = midi_note {
+                self.trigger_midi_note(n, 110);
+            }
+            if action_play {
+                self.toggle_play_pause();
+            }
+            if action_step != 0 {
+                self.step_selection(action_step);
+            }
+            if action_star {
+                if let Some(id) = self.selected_sound_id.clone() {
+                    if !self.starred_ids.remove(&id) {
+                        self.starred_ids.insert(id);
+                    }
+                    self.save_state();
+                }
+            }
+            if action_loop {
+                self.settings.loop_playback = !self.settings.loop_playback;
+            }
+            if action_rev {
+                self.reverse_playback = !self.reverse_playback;
+            }
+        }
+
+        // 1. Top Menu Bar
+        egui::TopBottomPanel::top("menu_bar")
+            .exact_height(26.0)
+            .frame(Frame::none().fill(BG_TOPBAR).inner_margin(Margin::symmetric(8.0, 3.0)))
+            .show(ctx, |ui| {
+                self.render_menu_bar(ui, now);
+            });
+
+        // 2. Top Search & Browser Tabs Bar
+        egui::TopBottomPanel::top("search_tab_bar")
+            .exact_height(42.0)
+            .frame(
+                Frame::none()
+                    .fill(Color32::from_rgb(28, 28, 30))
+                    .inner_margin(Margin::symmetric(10.0, 6.0))
+                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+            )
+            .show(ctx, |ui| {
+                self.render_search_and_tabs(ui, now);
+            });
+
+        // 3. Bottom Waveform & Audio Player Panel
+        if self.show_waveform_panel && self.selected_sound_id.is_some() {
+            egui::TopBottomPanel::bottom("waveform_player")
+                .resizable(true)
+                .default_height(152.0)
+                .min_height(126.0)
+                .max_height(260.0)
+                .frame(
+                    Frame::none()
+                        .fill(BG_PLAYER)
+                        .inner_margin(Margin::symmetric(12.0, 8.0))
+                        .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+                )
+                .show(ctx, |ui| {
+                    self.render_waveform_player(ui, now);
+                });
+        }
+
+        // 4. Left Sidebar (250px, matching MECHANICS.md)
+        egui::SidePanel::left("left_sidebar")
+            .resizable(true)
+            .default_width(250.0)
+            .min_width(200.0)
+            .max_width(340.0)
+            .frame(
+                Frame::none()
+                    .fill(BG_SIDEBAR)
+                    .inner_margin(Margin::symmetric(10.0, 8.0))
+                    .stroke(Stroke::new(1.0, Color32::from_rgb(30, 30, 32))),
+            )
+            .show(ctx, |ui| {
+                let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
+                if in_settings {
+                    self.render_settings_sidebar(ui);
+                } else {
+                    self.render_main_sidebar(ui, now);
+                }
+            });
+
+        // 5. Main Central Workspace
+        egui::CentralPanel::default()
+            .frame(Frame::none().fill(BG_MAIN))
+            .show(ctx, |ui| {
+                // Subtle tinted backdrop for Starred (forest green, picture-5) or UserCollection (collection color, picture-9)
+                self.paint_view_tint(ui);
+
+                let view = self.current_tab().view.clone();
+                Frame::none()
+                    .inner_margin(Margin::symmetric(18.0, 12.0))
+                    .show(ui, |ui| match view {
+                        ViewKind::Home => self.render_home_view(ui, now),
+                        ViewKind::CuratedCollectionsGrid => self.render_curated_grid(ui),
+                        ViewKind::MyCollectionsGrid => self.render_my_collections_grid(ui),
+                        ViewKind::Settings(section) => self.render_settings_view(ui, section, now),
+                        _ => self.render_sound_table_view(ui, now),
+                    });
+            });
+
+        // New Collection Modal
+        if self.show_new_collection_modal {
+            self.render_new_collection_modal(ctx, now);
+        }
+
+        // Status Toast Overlay
+        if let Some((msg, until)) = &self.status_toast {
+            if now < *until {
+                egui::Area::new(Id::new("toast_area"))
+                    .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -170.0))
+                    .show(ctx, |ui| {
+                        Frame::none()
+                            .fill(Color32::from_rgb(38, 42, 52))
+                            .rounding(Rounding::same(6.0))
+                            .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                            .inner_margin(Margin::symmetric(12.0, 7.0))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(msg).color(Color32::WHITE).size(12.5));
+                            });
+                    });
+            } else {
+                self.status_toast = None;
+            }
+        }
+    }
+
+    fn step_selection(&mut self, delta: i32) {
+        let filtered = self.filtered_sounds();
+        if filtered.is_empty() {
+            return;
+        }
+        let cur_pos = self
+            .selected_sound_id
+            .as_ref()
+            .and_then(|id| filtered.iter().position(|&idx| self.sounds[idx].id == *id));
+        let next_pos = match cur_pos {
+            Some(p) => (p as i32 + delta).clamp(0, filtered.len() as i32 - 1) as usize,
+            None => 0,
+        };
+        let next_id = self.sounds[filtered[next_pos]].id.clone();
+        self.select_sound(&next_id, true);
+    }
+
+    fn paint_view_tint(&self, ui: &Ui) {
+        let tint: Option<Color32> = match &self.current_tab().view {
+            ViewKind::Starred => Some(Color32::from_rgba_unmultiplied(40, 110, 72, 65)),
+            ViewKind::UserCollection(cid) => self
+                .collections
+                .iter()
+                .find(|c| c.id == *cid)
+                .map(|c| Color32::from_rgba_unmultiplied(c.color[0], c.color[1], c.color[2], 58)),
+            ViewKind::CuratedCollection(cid) => self
+                .curated
+                .iter()
+                .find(|c| c.id == cid.as_str())
+                .map(|c| Color32::from_rgba_unmultiplied(c.color_a[0], c.color_a[1], c.color_a[2], 58)),
+            _ => None,
+        };
+        if let Some(c) = tint {
+            let rect = ui.max_rect();
+            let steps = 16;
+            let painter = ui.painter();
+            let h = rect.height() / steps as f32;
+            for i in 0..steps {
+                let frac = 1.0 - (i as f32 / steps as f32);
+                let alpha = (c.a() as f32 * frac * frac) as u8;
+                let band = Rect::from_min_max(
+                    Pos2::new(rect.left(), rect.top() + i as f32 * h),
+                    Pos2::new(rect.right(), rect.top() + (i + 1) as f32 * h + 1.0),
+                );
+                painter.rect_filled(
+                    band,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha),
+                );
+            }
+        }
+    }
+
+    fn render_menu_bar(&mut self, ui: &mut Ui, now: f64) {
+        egui::menu::bar(ui, |ui| {
+            ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
+            ui.menu_button(RichText::new("File").size(12.0).color(TEXT_SECONDARY), |ui| {
+                if ui.button("Add Local Folder...").clicked() {
+                    ui.close_menu();
+                    self.add_local_folder_dialog(now);
+                }
+                if ui.button("Export Selected Sound (WAV)...").clicked() {
+                    ui.close_menu();
+                    self.export_active_sound(now);
+                }
+                ui.separator();
+                if ui.button("New Collection...").clicked() {
+                    ui.close_menu();
+                    self.show_new_collection_modal = true;
+                }
+                if ui.button("Settings").clicked() {
+                    ui.close_menu();
+                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Playback), "Settings");
+                }
+            });
+            ui.menu_button(RichText::new("Edit").size(12.0).color(TEXT_SECONDARY), |ui| {
+                if ui.button("Toggle Star on Selected (S)").clicked() {
+                    ui.close_menu();
+                    if let Some(id) = self.selected_sound_id.clone() {
+                        if !self.starred_ids.remove(&id) {
+                            self.starred_ids.insert(id);
+                        }
+                        self.save_state();
+                    }
+                }
+                if ui.button("Reset Pitch & Gain").clicked() {
+                    ui.close_menu();
+                    self.pitch_semitones = 0.0;
+                    self.gain_db = 0.0;
+                    self.reverse_playback = false;
+                }
+                if ui.button("Reset Trim Selection").clicked() {
+                    ui.close_menu();
+                    self.sel_start_norm = 0.0;
+                    self.sel_end_norm = 1.0;
+                }
+            });
+            ui.menu_button(RichText::new("Database").size(12.0).color(TEXT_SECONDARY), |ui| {
+                if ui.button("Rescan Local Folders").clicked() {
+                    ui.close_menu();
+                    self.sounds = build_demo_library();
+                    for f in &self.local_folders {
+                        if f.exists() {
+                            self.sounds.extend(scan_local_folder(f));
+                        }
+                    }
+                    self.set_toast(format!("Library synced: {} sounds", self.sounds.len()), now);
+                }
+                if ui.button("Column Settings...").clicked() {
+                    ui.close_menu();
+                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Columns), "Settings");
+                }
+                if ui.button("UCS Categories...").clicked() {
+                    ui.close_menu();
+                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Ucs), "Settings");
+                }
+            });
+            ui.menu_button(RichText::new("Window").size(12.0).color(TEXT_SECONDARY), |ui| {
+                if ui.checkbox(&mut self.show_waveform_panel, "Show Waveform Player").clicked() {
+                    ui.close_menu();
+                }
+                if ui.button("New Tab").clicked() {
+                    ui.close_menu();
+                    self.open_new_tab(ViewKind::Home, "Home");
+                }
+            });
+            ui.menu_button(RichText::new("Help").size(12.0).color(TEXT_SECONDARY), |ui| {
+                ui.label(RichText::new("SFXCraft - Desktop Sound Effects Browser").strong());
+                ui.label("Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse");
+            });
+        });
+    }
+
+    fn render_search_and_tabs(&mut self, ui: &mut Ui, _now: f64) {
+        ui.horizontal_centered(|ui| {
+            // High-contrast white search bar (exact Soundly signature element)
+            let search_w = 340.0;
+            Frame::none()
+                .fill(Color32::WHITE)
+                .rounding(Rounding::same(4.0))
+                .inner_margin(Margin::symmetric(8.0, 4.0))
+                .show(ui, |ui| {
+                    ui.set_width(search_w);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("🏷").color(Color32::from_rgb(55, 55, 60)).size(13.0));
+                        let mut query = self.current_tab().search_query.clone();
+                        let edit = egui::TextEdit::singleline(&mut query)
+                            .hint_text(
+                                RichText::new("Type keywords or describe a sound...")
+                                    .color(Color32::from_rgb(130, 130, 138)),
+                            )
+                            .text_color(Color32::from_rgb(24, 24, 28))
+                            .frame(false)
+                            .desired_width(search_w - 64.0);
+                        let resp = ui.add(edit);
+                        if resp.changed() {
+                            self.current_tab_mut().search_query = query.clone();
+                            if matches!(
+                                self.current_tab().view,
+                                ViewKind::Home | ViewKind::Settings(_)
+                            ) && !query.trim().is_empty()
+                            {
+                                self.navigate_current_tab(ViewKind::AllLocal, "Search");
+                            }
+                        }
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            let trimmed = query.trim().to_string();
+                            if !trimmed.is_empty() && !self.search_history.contains(&trimmed) {
+                                self.search_history.insert(0, trimmed);
+                                self.search_history.truncate(12);
+                                self.save_state();
+                            }
+                        }
+                        let syntax_color = if self.regex_search_mode {
+                            ACCENT_BLUE
+                        } else {
+                            Color32::from_rgb(120, 120, 128)
+                        };
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("<>").color(syntax_color).size(11.5))
+                                    .frame(false),
+                            )
+                            .on_hover_text("Toggle advanced exclusion syntax (-word)")
+                            .clicked()
+                        {
+                            self.regex_search_mode = !self.regex_search_mode;
+                        }
+                    });
+                });
+
+            ui.add_space(6.0);
+
+            // Browser Tabs
+            let mut close_idx: Option<usize> = None;
+            let tab_count = self.tabs.len();
+            for i in 0..tab_count {
+                let is_active = i == self.active_tab;
+                let title = self.tabs[i].title.clone();
+                let bg = if is_active {
+                    Color32::from_rgb(76, 76, 80)
+                } else {
+                    Color32::from_rgb(40, 40, 44)
+                };
+                Frame::none()
+                    .fill(bg)
+                    .rounding(Rounding::same(4.0))
+                    .inner_margin(Margin::symmetric(12.0, 5.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let lbl = ui.add(
+                                egui::Button::new(
+                                    RichText::new(&title)
+                                        .color(if is_active { Color32::WHITE } else { TEXT_SECONDARY })
+                                        .size(12.5),
+                                )
+                                .frame(false),
+                            );
+                            if lbl.clicked() {
+                                self.active_tab = i;
+                            }
+                            if tab_count > 1
+                                && ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new("×").color(TEXT_MUTED).size(12.0),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .clicked()
+                            {
+                                close_idx = Some(i);
+                            }
+                        });
+                    });
+            }
+            if let Some(ci) = close_idx {
+                self.tabs.remove(ci);
+                if self.active_tab >= self.tabs.len() {
+                    self.active_tab = self.tabs.len().saturating_sub(1);
+                }
+            }
+
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("+").size(14.0).color(TEXT_SECONDARY))
+                        .fill(Color32::from_rgb(42, 42, 46))
+                        .min_size(Vec2::new(26.0, 26.0)),
+                )
+                .on_hover_text("Open new tab")
+                .clicked()
+            {
+                self.open_new_tab(ViewKind::Home, "Home");
+            }
+
+            // Right-aligned utility buttons
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
+                let gear_btn = egui::Button::new(
+                    RichText::new("⚙")
+                        .size(15.0)
+                        .color(if in_settings { ACCENT_BLUE } else { TEXT_SECONDARY }),
+                )
+                .fill(Color32::from_rgb(42, 42, 46))
+                .min_size(Vec2::new(28.0, 26.0));
+                if ui.add(gear_btn).on_hover_text("Settings").clicked() {
+                    if in_settings {
+                        self.navigate_current_tab(ViewKind::Home, "Home");
+                    } else {
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Playback),
+                            "Settings",
+                        );
+                    }
+                }
+
+                let wf_btn = egui::Button::new(
+                    RichText::new("||")
+                        .size(13.0)
+                        .strong()
+                        .color(if self.show_waveform_panel {
+                            ACCENT_BLUE
+                        } else {
+                            TEXT_SECONDARY
+                        }),
+                )
+                .fill(Color32::from_rgb(42, 42, 46))
+                .min_size(Vec2::new(28.0, 26.0));
+                if ui.add(wf_btn).on_hover_text("Toggle Waveform Player").clicked() {
+                    self.show_waveform_panel = !self.show_waveform_panel;
+                }
+            });
+        });
+    }
+
+    fn render_main_sidebar(&mut self, ui: &mut Ui, now: f64) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            // Top Home link
+            let is_home = matches!(self.current_tab().view, ViewKind::Home);
+            if sidebar_row(ui, "Home", is_home, None) {
+                self.navigate_current_tab(ViewKind::Home, "Home");
+            }
+            ui.add_space(10.0);
+
+            // LIBRARIES header
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("LIBRARIES")
+                        .size(10.5)
+                        .color(TEXT_MUTED)
+                        .strong(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("+").size(13.0).color(TEXT_SECONDARY))
+                                .frame(false),
+                        )
+                        .on_hover_text("Add local sound folder")
+                        .clicked()
+                    {
+                        self.add_local_folder_dialog(now);
+                    }
+                });
+            });
+            ui.add_space(2.0);
+
+            let is_all_local = matches!(self.current_tab().view, ViewKind::AllLocal);
+            if sidebar_row(ui, "v  Local", is_all_local, None) {
+                self.navigate_current_tab(ViewKind::AllLocal, "Local");
+            }
+
+            let tree = self.pack_tree();
+            let current_view = self.current_tab().view.clone();
+            for (pack, subfolders) in tree {
+                let expanded = self.expanded_packs.contains(&pack);
+                let is_pack_selected = current_view == ViewKind::Pack(pack.clone());
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    let arrow = if expanded { "v" } else { ">" };
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(arrow).size(11.0).color(TEXT_MUTED))
+                                .frame(false)
+                                .min_size(Vec2::new(14.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        if expanded {
+                            self.expanded_packs.remove(&pack);
+                        } else {
+                            self.expanded_packs.insert(pack.clone());
+                        }
+                    }
+                    let enabled = self.enabled_packs.entry(pack.clone()).or_insert(true);
+                    ui.checkbox(enabled, "");
+                    if sidebar_row(ui, &pack, is_pack_selected, None) {
+                        self.navigate_current_tab(ViewKind::Pack(pack.clone()), pack.clone());
+                    }
+                });
+
+                if expanded {
+                    for sub in subfolders {
+                        let selected = current_view
+                            == ViewKind::Subfolder {
+                                pack: pack.clone(),
+                                subfolder: sub.clone(),
+                            };
+                        ui.horizontal(|ui| {
+                            ui.add_space(34.0);
+                            if sidebar_row(ui, &format!("📁  {}", sub), selected, None) {
+                                self.navigate_current_tab(
+                                    ViewKind::Subfolder {
+                                        pack: pack.clone(),
+                                        subfolder: sub.clone(),
+                                    },
+                                    sub.clone(),
+                                );
+                            }
+                        });
+                    }
+                }
+            }
+
+            ui.add_space(14.0);
+
+            // COLLECTIONS header
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("COLLECTIONS")
+                        .size(10.5)
+                        .color(TEXT_MUTED)
+                        .strong(),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("+").size(14.0).color(TEXT_SECONDARY))
+                                .frame(false),
+                        )
+                        .on_hover_text("Create new collection")
+                        .clicked()
+                    {
+                        self.show_new_collection_modal = true;
+                    }
+                });
+            });
+            ui.add_space(2.0);
+
+            let is_starred = current_view == ViewKind::Starred;
+            if sidebar_row(
+                ui,
+                &format!("☆  Starred  ({})", self.starred_ids.len()),
+                is_starred,
+                None,
+            ) {
+                self.navigate_current_tab(ViewKind::Starred, "Starred");
+            }
+
+            let is_curated = matches!(
+                current_view,
+                ViewKind::CuratedCollectionsGrid | ViewKind::CuratedCollection(_)
+            );
+            if sidebar_row(ui, "Curated Collections", is_curated, Some(Color32::from_rgb(76, 152, 184))) {
+                self.navigate_current_tab(ViewKind::CuratedCollectionsGrid, "Curated Collections");
+            }
+
+            let is_my_cols = current_view == ViewKind::MyCollectionsGrid;
+            if sidebar_row(ui, "v  My Collections", is_my_cols, None) {
+                self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
+            }
+
+            let cols_snapshot = self.collections.clone();
+            for col in cols_snapshot {
+                let selected = current_view == ViewKind::UserCollection(col.id.clone());
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    let dot = Color32::from_rgb(col.color[0], col.color[1], col.color[2]);
+                    if sidebar_row(ui, &col.name, selected, Some(dot)) {
+                        self.navigate_current_tab(
+                            ViewKind::UserCollection(col.id.clone()),
+                            col.name.clone(),
+                        );
+                    }
+                });
+            }
+
+            ui.add_space(14.0);
+
+            // ACTIVITY header
+            ui.label(
+                RichText::new("ACTIVITY")
+                    .size(10.5)
+                    .color(TEXT_MUTED)
+                    .strong(),
+            );
+            ui.add_space(2.0);
+            let hist_label = if self.search_history_open {
+                "v  Search history"
+            } else {
+                ">  Search history"
+            };
+            if sidebar_row(ui, hist_label, false, None) {
+                self.search_history_open = !self.search_history_open;
+            }
+            if self.search_history_open {
+                let history = self.search_history.clone();
+                for h in history {
+                    ui.horizontal(|ui| {
+                        ui.add_space(18.0);
+                        if sidebar_row(ui, &format!("🔍 {}", h), false, None) {
+                            self.current_tab_mut().search_query = h.clone();
+                            self.navigate_current_tab(ViewKind::AllLocal, format!("Search: {}", h));
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    fn render_settings_sidebar(&mut self, ui: &mut Ui) {
+        if sidebar_row(ui, "<  Back to Sounds", false, None) {
+            self.navigate_current_tab(ViewKind::Home, "Home");
+            return;
+        }
+        ui.add_space(12.0);
+        let cur = match self.current_tab().view {
+            ViewKind::Settings(s) => s,
+            _ => SettingsSection::Playback,
+        };
+        ui.label(RichText::new("GENERAL").size(10.5).color(TEXT_MUTED).strong());
+        for (sec, label) in [
+            (SettingsSection::AudioDevice, "Audio Device"),
+            (SettingsSection::Playback, "Playback"),
+            (SettingsSection::Waveform, "Waveform"),
+            (SettingsSection::Plugins, "Plugins (CLAP / VST3 / AU)"),
+            (SettingsSection::Export, "Export"),
+        ] {
+            if sidebar_row(ui, label, cur == sec, None) {
+                self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
+            }
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("DATABASE").size(10.5).color(TEXT_MUTED).strong());
+        for (sec, label) in [
+            (SettingsSection::LocalDatabase, "Local Database"),
+            (SettingsSection::Columns, "Columns"),
+            (SettingsSection::Ucs, "Universal Category System (UCS)"),
+        ] {
+            if sidebar_row(ui, label, cur == sec, None) {
+                self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
+            }
+        }
+    }
+
+    fn render_home_view(&mut self, ui: &mut Ui, now: f64) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.label(RichText::new("Collections").size(15.0).color(TEXT_SECONDARY));
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
+                if home_card(ui, "Starred", "star", Color32::from_rgb(76, 76, 80)) {
+                    self.navigate_current_tab(ViewKind::Starred, "Starred");
+                }
+                if home_card(ui, "My Collections", "globe", Color32::from_rgb(76, 76, 80)) {
+                    self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
+                }
+                if home_card(ui, "Curated Collections", "wave_circle", Color32::from_rgb(56, 94, 108)) {
+                    self.navigate_current_tab(ViewKind::CuratedCollectionsGrid, "Curated Collections");
+                }
+            });
+
+            ui.add_space(28.0);
+            ui.label(RichText::new("Libraries").size(15.0).color(TEXT_SECONDARY));
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
+                if home_card(ui, "Local", "drive", Color32::from_rgb(76, 76, 80)) {
+                    self.navigate_current_tab(ViewKind::AllLocal, "Local");
+                }
+                if home_card(ui, "Add Folder", "folder_plus", Color32::from_rgb(66, 76, 88)) {
+                    self.add_local_folder_dialog(now);
+                }
+                if home_card(ui, "Settings", "sliders", Color32::from_rgb(70, 70, 76)) {
+                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Playback), "Settings");
+                }
+            });
+        });
+    }
+
+    fn render_curated_grid(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(13.0)).frame(false))
+                .clicked()
+            {
+                self.navigate_current_tab(ViewKind::Home, "Home");
+            }
+            ui.label(RichText::new("/  Curated Collections").color(TEXT_PRIMARY).size(13.0));
+        });
+        ui.add_space(12.0);
+        let curated = self.curated.clone();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
+                for c in curated {
+                    if curated_card(ui, &c) {
+                        self.navigate_current_tab(
+                            ViewKind::CuratedCollection(c.id.to_string()),
+                            c.name,
+                        );
+                    }
+                }
+            });
+        });
+    }
+
+    fn render_my_collections_grid(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(13.0)).frame(false))
+                .clicked()
+            {
+                self.navigate_current_tab(ViewKind::Home, "Home");
+            }
+            ui.label(RichText::new("/  My Collections").color(TEXT_PRIMARY).size(13.0));
+        });
+        ui.add_space(12.0);
+        let cols = self.collections.clone();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
+                for c in cols {
+                    if collection_sphere_card(
+                        ui,
+                        &c.name,
+                        Color32::from_rgb(c.color[0], c.color[1], c.color[2]),
+                        c.sound_ids.len(),
+                    ) {
+                        self.navigate_current_tab(
+                            ViewKind::UserCollection(c.id.clone()),
+                            c.name.clone(),
+                        );
+                    }
+                }
+                if home_card(ui, "+ New Collection", "folder_plus", Color32::from_rgb(56, 56, 62)) {
+                    self.show_new_collection_modal = true;
+                }
+            });
+        });
+    }
+
+    fn render_sound_table_view(&mut self, ui: &mut Ui, now: f64) {
+        let filtered = self.filtered_sounds();
+
+        // Breadcrumb + Result count + Quick actions bar
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(13.0)).frame(false))
+                .clicked()
+            {
+                self.navigate_current_tab(ViewKind::Home, "Home");
+            }
+            let crumb = match &self.current_tab().view {
+                ViewKind::AllLocal => " /  Local".to_string(),
+                ViewKind::Pack(p) => format!(" /  Local  /  {}", p),
+                ViewKind::Subfolder { pack, subfolder } => {
+                    format!(" /  Local  /  {}  /  {}", pack, subfolder)
+                }
+                ViewKind::Starred => " /  Starred".to_string(),
+                ViewKind::UserCollection(cid) => {
+                    let name = self
+                        .collections
+                        .iter()
+                        .find(|c| c.id == *cid)
+                        .map(|c| c.name.as_str())
+                        .unwrap_or("Collection");
+                    format!(" /  My Collections  /  {}", name)
+                }
+                ViewKind::CuratedCollection(cid) => {
+                    let name = self
+                        .curated
+                        .iter()
+                        .find(|c| c.id == cid.as_str())
+                        .map(|c| c.name)
+                        .unwrap_or("Curated");
+                    format!(" /  Curated Collections  /  {}", name)
+                }
+                _ => String::new(),
+            };
+            ui.label(RichText::new(crumb).color(TEXT_PRIMARY).size(13.0));
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("🎲").size(13.0).color(TEXT_SECONDARY))
+                            .fill(Color32::from_rgb(44, 44, 48))
+                            .rounding(Rounding::same(12.0)),
+                    )
+                    .on_hover_text("Pick a random sound")
+                    .clicked()
+                    && !filtered.is_empty()
+                {
+                    let pick = ((now * 1000.0) as usize) % filtered.len();
+                    let id = self.sounds[filtered[pick]].id.clone();
+                    self.select_sound(&id, true);
+                }
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("{} results", filtered.len()))
+                        .size(12.5)
+                        .color(TEXT_SECONDARY),
+                );
+            });
+        });
+
+        ui.add_space(8.0);
+
+        // Table Header
+        let cols = self.settings.columns.clone();
+        Frame::none()
+            .fill(Color32::from_rgba_unmultiplied(44, 44, 48, 120))
+            .rounding(Rounding::same(4.0))
+            .inner_margin(Margin::symmetric(8.0, 5.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_space(22.0); // star column
+                    if cols.name
+                        && header_btn(ui, "NAME", 210.0, self.sort_col == SortColumn::Name, self.sort_asc)
+                    {
+                        self.toggle_sort(SortColumn::Name);
+                    }
+                    if cols.duration
+                        && header_btn(ui, "⏱", 52.0, self.sort_col == SortColumn::Duration, self.sort_asc)
+                    {
+                        self.toggle_sort(SortColumn::Duration);
+                    }
+                    if cols.format
+                        && header_btn(ui, "FMT", 58.0, self.sort_col == SortColumn::Format, self.sort_asc)
+                    {
+                        self.toggle_sort(SortColumn::Format);
+                    }
+                    if cols.channels
+                        && header_btn(ui, "CH", 36.0, self.sort_col == SortColumn::Channels, self.sort_asc)
+                    {
+                        self.toggle_sort(SortColumn::Channels);
+                    }
+                    if cols.library
+                        && header_btn(ui, "LIBRARY", 230.0, self.sort_col == SortColumn::Library, self.sort_asc)
+                    {
+                        self.toggle_sort(SortColumn::Library);
+                    }
+                    if cols.description {
+                        left_cell(ui, 220.0, |ui| {
+                            ui.label(RichText::new("DESCRIPTION").size(10.5).color(TEXT_MUTED));
+                        });
+                    }
+                    if cols.category
+                        && header_btn(ui, "CATEGORY", 96.0, self.sort_col == SortColumn::Category, self.sort_asc)
+                    {
+                        self.toggle_sort(SortColumn::Category);
+                    }
+                    if cols.ucs_category {
+                        left_cell(ui, 74.0, |ui| {
+                            ui.label(RichText::new("UCS").size(10.5).color(TEXT_MUTED));
+                        });
+                    }
+                });
+            });
+
+        ui.add_space(4.0);
+
+        // Table Rows
+        let mut clicked_sound: Option<String> = None;
+        let mut toggle_star_id: Option<String> = None;
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for idx in filtered {
+                    let s = &self.sounds[idx];
+                    let is_selected = self.selected_sound_id.as_deref() == Some(s.id.as_str());
+                    let is_starred = self.starred_ids.contains(&s.id);
+
+                    let row_bg = if is_selected {
+                        Color32::from_rgba_unmultiplied(10, 132, 255, 58)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+
+                    let row_resp = Frame::none()
+                        .fill(row_bg)
+                        .rounding(Rounding::same(4.0))
+                        .inner_margin(Margin::symmetric(8.0, 5.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let star_txt = if is_starred { "★" } else { "☆" };
+                                let star_col = if is_starred {
+                                    Color32::from_rgb(245, 210, 80)
+                                } else {
+                                    TEXT_MUTED
+                                };
+                                if ui
+                                    .add(
+                                        egui::Button::new(RichText::new(star_txt).color(star_col).size(13.0))
+                                            .frame(false)
+                                            .min_size(Vec2::new(18.0, 18.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    toggle_star_id = Some(s.id.clone());
+                                }
+
+                                if cols.name {
+                                    left_cell(ui, 210.0, |ui| {
+                                        let badge = if s.is_local_disk { "●" } else { "○" };
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(format!("{}  {}", badge, s.name))
+                                                    .size(12.5)
+                                                    .color(if is_selected {
+                                                        Color32::WHITE
+                                                    } else {
+                                                        TEXT_PRIMARY
+                                                    }),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                }
+                                if cols.duration {
+                                    left_cell(ui, 52.0, |ui| {
+                                        ui.label(
+                                            RichText::new(s.duration_label())
+                                                .size(12.0)
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                    });
+                                }
+                                if cols.format {
+                                    left_cell(ui, 58.0, |ui| {
+                                        ui.label(
+                                            RichText::new(s.format_label())
+                                                .size(12.0)
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                    });
+                                }
+                                if cols.channels {
+                                    left_cell(ui, 36.0, |ui| {
+                                        ui.label(
+                                            RichText::new(s.channels.to_string())
+                                                .size(12.0)
+                                                .color(TEXT_SECONDARY),
+                                        );
+                                    });
+                                }
+                                if cols.library {
+                                    left_cell(ui, 230.0, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&s.library_path)
+                                                    .size(12.0)
+                                                    .color(TEXT_SECONDARY),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                }
+                                if cols.description {
+                                    left_cell(ui, 220.0, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&s.description)
+                                                    .size(11.5)
+                                                    .color(TEXT_MUTED),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                }
+                                if cols.category {
+                                    left_cell(ui, 96.0, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&s.category)
+                                                    .size(12.0)
+                                                    .color(TEXT_SECONDARY),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
+                                }
+                                if cols.ucs_category {
+                                    left_cell(ui, 74.0, |ui| {
+                                        ui.label(
+                                            RichText::new(&s.ucs_code)
+                                                .size(11.5)
+                                                .color(ACCENT_BLUE),
+                                        );
+                                    });
+                                }
+                            });
+                        });
+
+                    let interact = row_resp.response.interact(Sense::click());
+                    if interact.clicked() {
+                        clicked_sound = Some(s.id.clone());
+                    }
+                    if interact.hovered() && !is_selected {
+                        ui.painter().rect_filled(
+                            row_resp.response.rect,
+                            4.0,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                        );
+                    }
+                }
+            });
+
+        if let Some(id) = toggle_star_id {
+            if !self.starred_ids.remove(&id) {
+                self.starred_ids.insert(id);
+            }
+            self.save_state();
+        }
+        if let Some(id) = clicked_sound {
+            self.select_sound(&id, true);
+        }
+    }
+
+    fn toggle_sort(&mut self, col: SortColumn) {
+        if self.sort_col == col {
+            self.sort_asc = !self.sort_asc;
+        } else {
+            self.sort_col = col;
+            self.sort_asc = true;
+        }
+    }
+
+    fn render_waveform_player(&mut self, ui: &mut Ui, now: f64) {
+        let Some(sound_id) = self.selected_sound_id.clone() else {
+            return;
+        };
+        let Some(item) = self.sounds.iter().find(|s| s.id == sound_id).cloned() else {
+            return;
+        };
+
+        // Top metadata row
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&item.name).size(13.0).color(Color32::WHITE).strong());
+            ui.label(
+                RichText::new(format!(
+                    "•  {} Hz / {}-bit / {} ch  •  UCS: {}",
+                    item.sample_rate, item.bit_depth, item.channels, item.ucs_code
+                ))
+                .size(11.5)
+                .color(TEXT_SECONDARY),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let dur = self
+                    .active_decoded
+                    .as_ref()
+                    .map(|d| d.duration_secs())
+                    .unwrap_or(item.duration_secs);
+                let cur_t = self.audio.current_playhead_norm * dur;
+                ui.label(
+                    RichText::new(format!("{:.2}s / {:.2}s", cur_t, dur))
+                        .size(12.0)
+                        .monospace()
+                        .color(TEXT_PRIMARY),
+                );
+            });
+        });
+
+        ui.add_space(4.0);
+
+        // Interactive Waveform + Spectrogram Canvas
+        let canvas_h = (ui.available_height() - 40.0).clamp(54.0, 140.0);
+        let (rect, response) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), canvas_h),
+            Sense::click_and_drag(),
+        );
+        let painter = ui.painter_at(rect);
+
+        // Background
+        painter.rect_filled(rect, 4.0, Color32::from_rgb(15, 16, 19));
+        painter.rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::from_rgb(38, 40, 46)));
+
+        // Spectrogram overlay (behind waveform)
+        if self.settings.show_spectrogram {
+            if let Some(wf) = &self.active_waveform {
+                let cols = wf.spectrogram.len().max(1);
+                let bands = wf.spectrogram[0].len().max(1);
+                let cw = rect.width() / cols as f32;
+                let bh = rect.height() / bands as f32;
+                for (c, col_vals) in wf.spectrogram.iter().enumerate() {
+                    for (b, &energy) in col_vals.iter().enumerate() {
+                        if energy > 0.08 {
+                            let y_bot = rect.bottom() - b as f32 * bh;
+                            let cell = Rect::from_min_max(
+                                Pos2::new(rect.left() + c as f32 * cw, y_bot - bh),
+                                Pos2::new(rect.left() + (c + 1) as f32 * cw + 0.5, y_bot + 0.5),
+                            );
+                            let r = (energy * 180.0) as u8;
+                            let g = (energy * 95.0) as u8;
+                            let bl = (80.0 + energy * 165.0).min(255.0) as u8;
+                            let a = (energy * 110.0) as u8;
+                            painter.rect_filled(
+                                cell,
+                                0.0,
+                                Color32::from_rgba_unmultiplied(r, g, bl, a),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Center zero-line
+        let mid_y = rect.center().y;
+        painter.line_segment(
+            [Pos2::new(rect.left(), mid_y), Pos2::new(rect.right(), mid_y)],
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+        );
+
+        // Waveform bars
+        if self.settings.show_waveform {
+            if let Some(wf) = &self.active_waveform {
+                let n = wf.peaks.len().max(1);
+                let step = rect.width() / n as f32;
+                let half_h = rect.height() * 0.44;
+                for (i, &(mn, mx)) in wf.peaks.iter().enumerate() {
+                    let norm_x = i as f32 / n as f32;
+                    let in_sel = norm_x >= self.sel_start_norm && norm_x <= self.sel_end_norm;
+                    let x = rect.left() + (i as f32 + 0.5) * step;
+                    let y0 = mid_y - mx * half_h;
+                    let y1 = mid_y - mn * half_h;
+                    let col = if in_sel {
+                        Color32::from_rgb(104, 186, 255)
+                    } else {
+                        Color32::from_rgb(70, 82, 98)
+                    };
+                    painter.line_segment(
+                        [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
+                        Stroke::new(step.max(1.2), col),
+                    );
+                }
+
+                // First transient subtle marker
+                if self.settings.start_from_first_transient && wf.first_transient_norm > 0.005 {
+                    let tx = rect.left() + wf.first_transient_norm * rect.width();
+                    painter.line_segment(
+                        [Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())],
+                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 195, 65, 130)),
+                    );
+                }
+            }
+        }
+
+        // Selection Region Highlight
+        if self.sel_start_norm > 0.001 || self.sel_end_norm < 0.999 {
+            let sx0 = rect.left() + self.sel_start_norm * rect.width();
+            let sx1 = rect.left() + self.sel_end_norm * rect.width();
+            let sel_rect = Rect::from_min_max(Pos2::new(sx0, rect.top()), Pos2::new(sx1, rect.bottom()));
+            painter.rect_filled(sel_rect, 0.0, Color32::from_rgba_unmultiplied(10, 132, 255, 36));
+            painter.line_segment(
+                [Pos2::new(sx0, rect.top()), Pos2::new(sx0, rect.bottom())],
+                Stroke::new(2.0, ACCENT_BLUE),
+            );
+            painter.line_segment(
+                [Pos2::new(sx1, rect.top()), Pos2::new(sx1, rect.bottom())],
+                Stroke::new(2.0, ACCENT_BLUE),
+            );
+        }
+
+        // Playhead line
+        let px = rect.left() + self.audio.current_playhead_norm.clamp(0.0, 1.0) * rect.width();
+        painter.line_segment(
+            [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
+            Stroke::new(1.8, Color32::WHITE),
+        );
+
+        // Waveform mouse interaction: click to seek, drag to select region, double-click to clear trim
+        if response.double_clicked() {
+            self.sel_start_norm = 0.0;
+            self.sel_end_norm = 1.0;
+        } else if response.drag_started() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                self.drag_anchor_norm = Some(norm);
+                self.sel_start_norm = norm;
+                self.sel_end_norm = (norm + 0.01).min(1.0);
+            }
+        } else if response.dragged() {
+            if let (Some(anchor), Some(pos)) = (self.drag_anchor_norm, response.interact_pointer_pos()) {
+                let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                let mut a = anchor.min(norm);
+                let mut b = anchor.max(norm);
+                if self.settings.auto_expand_zero_crossing {
+                    if let Some(dec) = &self.active_decoded {
+                        a = dec.snap_zero_crossing(a);
+                        b = dec.snap_zero_crossing(b);
+                    }
+                }
+                self.sel_start_norm = a;
+                self.sel_end_norm = b.max(a + 0.01).min(1.0);
+            }
+        } else if response.drag_stopped() {
+            self.drag_anchor_norm = None;
+            if self.settings.start_playing_on_waveform_click {
+                self.play_active_from(self.sel_start_norm);
+            }
+        } else if response.clicked() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                self.audio.current_playhead_norm = norm;
+                if self.settings.start_playing_on_waveform_click || self.audio.is_playing {
+                    self.play_active_from(norm);
+                }
+            }
+        }
+
+        ui.add_space(6.0);
+
+        // Audio Player Toolbar Below Waveform (matching MECHANICS.md)
+        ui.horizontal(|ui| {
+            let play_lbl = if self.audio.is_playing { "⏸ Pause" } else { "▶ Play" };
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(play_lbl).color(Color32::WHITE).size(12.5))
+                        .fill(ACCENT_BLUE)
+                        .min_size(Vec2::new(72.0, 26.0)),
+                )
+                .clicked()
+            {
+                self.toggle_play_pause();
+            }
+
+            if ui
+                .add(egui::Button::new(RichText::new("⏹").size(13.0)).min_size(Vec2::new(28.0, 26.0)))
+                .on_hover_text("Stop")
+                .clicked()
+            {
+                self.audio.stop();
+            }
+
+            // Loop toggle
+            let loop_col = if self.settings.loop_playback {
+                ACCENT_BLUE
+            } else {
+                Color32::from_rgb(44, 44, 48)
+            };
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("🔁 Loop").size(11.5).color(Color32::WHITE))
+                        .fill(loop_col)
+                        .min_size(Vec2::new(58.0, 26.0)),
+                )
+                .clicked()
+            {
+                self.settings.loop_playback = !self.settings.loop_playback;
+            }
+
+            // Reverse toggle
+            let rev_col = if self.reverse_playback {
+                ACCENT_BLUE
+            } else {
+                Color32::from_rgb(44, 44, 48)
+            };
+            if ui
+                .add(
+                    egui::Button::new(RichText::new("Rev").size(11.5).color(Color32::WHITE))
+                        .fill(rev_col)
+                        .min_size(Vec2::new(46.0, 26.0)),
+                )
+                .clicked()
+            {
+                self.reverse_playback = !self.reverse_playback;
+            }
+
+            ui.separator();
+
+            // Pitch slider (-24 to +24 semitones)
+            ui.label(RichText::new("Pitch").size(11.5).color(TEXT_SECONDARY));
+            let pitch_suffix = match self.settings.pitch_slider_mode {
+                PitchSliderMode::Semitones => " st",
+                PitchSliderMode::Percent => " st",
+            };
+            ui.add(
+                egui::Slider::new(&mut self.pitch_semitones, -24.0..=24.0)
+                    .fixed_decimals(1)
+                    .suffix(pitch_suffix)
+                    .max_decimals(1),
+            );
+
+            ui.separator();
+
+            // Gain slider (-24 to +12 dB)
+            ui.label(RichText::new("Gain").size(11.5).color(TEXT_SECONDARY));
+            ui.add(
+                egui::Slider::new(&mut self.gain_db, -24.0..=12.0)
+                    .fixed_decimals(1)
+                    .suffix(" dB"),
+            );
+
+            // Channel selector
+            if self.settings.show_channel_selector {
+                ui.separator();
+                for mode in [
+                    ChannelMode::Stereo,
+                    ChannelMode::LeftOnly,
+                    ChannelMode::RightOnly,
+                    ChannelMode::MonoSum,
+                    ChannelMode::SwapStereo,
+                ] {
+                    let active = self.channel_mode == mode;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(mode.label())
+                                    .size(11.0)
+                                    .color(if active { Color32::WHITE } else { TEXT_SECONDARY }),
+                            )
+                            .fill(if active { ACCENT_BLUE } else { Color32::from_rgb(42, 42, 46) })
+                            .min_size(Vec2::new(30.0, 24.0)),
+                        )
+                        .clicked()
+                    {
+                        self.channel_mode = mode;
+                    }
+                }
+            }
+
+            // Right side: Add to Collection + Export WAV
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("⬇ Export WAV").size(12.0).color(Color32::WHITE))
+                            .fill(ACCENT_BLUE)
+                            .min_size(Vec2::new(98.0, 26.0)),
+                    )
+                    .clicked()
+                {
+                    self.export_active_sound(now);
+                }
+
+                ui.menu_button(
+                    RichText::new("+ Collection").size(12.0).color(TEXT_PRIMARY),
+                    |ui| {
+                        let mut changed = false;
+                        for col in &mut self.collections {
+                            let has = col.sound_ids.contains(&sound_id);
+                            let mut checked = has;
+                            if ui.checkbox(&mut checked, &col.name).changed() {
+                                if checked {
+                                    col.sound_ids.push(sound_id.clone());
+                                } else {
+                                    col.sound_ids.retain(|x| x != &sound_id);
+                                }
+                                changed = true;
+                            }
+                        }
+                        if changed {
+                            self.save_state();
+                        }
+                    },
+                );
+            });
+        });
+    }
+
+    fn render_settings_view(&mut self, ui: &mut Ui, section: SettingsSection, now: f64) {
+        // Centered Settings layout matching reference/picture-2, 4, 10, 11
+        ui.vertical_centered(|ui| {
+            Frame::none()
+                .fill(Color32::from_rgb(44, 44, 48))
+                .rounding(Rounding::same(14.0))
+                .inner_margin(Margin::symmetric(12.0, 5.0))
+                .show(ui, |ui| {
+                    ui.set_width(240.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("🔍").color(TEXT_MUTED).size(12.0));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings_filter)
+                                .hint_text("Find")
+                                .frame(false)
+                                .desired_width(200.0),
+                        );
+                    });
+                });
+        });
+
+        ui.add_space(16.0);
+        let filter = self.settings_filter.trim().to_ascii_lowercase();
+        let show_all = !filter.is_empty();
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let max_w = 620.0;
+            ui.vertical_centered(|ui| {
+                ui.set_max_width(max_w);
+                ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                    if show_all || section == SettingsSection::AudioDevice {
+                        settings_header(ui, "Audio Device");
+                        setting_row(ui, "Audio backend", |ui| {
+                            ui.label(
+                                RichText::new(platform_audio_backend_name())
+                                    .color(ACCENT_BLUE)
+                                    .strong(),
+                            );
+                        });
+                        setting_row(ui, "Output device", |ui| {
+                            let devices = self.audio.devices.clone();
+                            egui::ComboBox::from_id_salt("cpal_device_combo")
+                                .selected_text(&self.audio.device_name)
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    for dev in devices {
+                                        if ui
+                                            .selectable_label(
+                                                self.audio.device_name == dev.name,
+                                                &dev.name,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.audio.device_name = dev.name.clone();
+                                            self.settings.selected_audio_device = Some(dev.name);
+                                            self.save_state();
+                                        }
+                                    }
+                                });
+                        });
+                        setting_row(ui, "Playback sample rate", |ui| {
+                            ui.label(RichText::new("Same as file").color(TEXT_PRIMARY));
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Plugins {
+                        settings_header(ui, "Plugin Host (CLAP / VST3 / Audio Units)");
+                        ui.label(
+                            RichText::new(format!(
+                                "Discovered {} audio plugins in standard system paths.",
+                                self.audio.plugins.len()
+                            ))
+                            .color(TEXT_SECONDARY),
+                        );
+                        ui.add_space(6.0);
+                        for plug in &mut self.audio.plugins {
+                            ui.horizontal(|ui| {
+                                pill_toggle(ui, &mut plug.enabled);
+                                ui.label(
+                                    RichText::new(format!("[{}] {}", plug.format.label(), plug.name))
+                                        .color(TEXT_PRIMARY)
+                                        .size(12.0),
+                                );
+                            });
+                        }
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Playback {
+                        settings_header(ui, "Audio Player");
+                        setting_row(ui, "Audio player toolbar position", |ui| {
+                            ui.label(RichText::new("Below waveform").color(TEXT_PRIMARY));
+                        });
+                        setting_row(ui, "Autoplay", |ui| {
+                            if pill_toggle(ui, &mut self.settings.autoplay) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Start from first transient", |ui| {
+                            if pill_toggle(ui, &mut self.settings.start_from_first_transient) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Reset pitch slider on new file", |ui| {
+                            if pill_toggle(ui, &mut self.settings.reset_pitch_on_new_file) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Auto expand to zero crossing", |ui| {
+                            if pill_toggle(ui, &mut self.settings.auto_expand_zero_crossing) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Loop", |ui| {
+                            if pill_toggle(ui, &mut self.settings.loop_playback) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Start playing on click in waveform", |ui| {
+                            if pill_toggle(ui, &mut self.settings.start_playing_on_waveform_click) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Play from last playhead position", |ui| {
+                            if pill_toggle(ui, &mut self.settings.play_from_last_playhead) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Autoplay next file", |ui| {
+                            if pill_toggle(ui, &mut self.settings.autoplay_next_file) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Delay autoplay", |ui| {
+                            ui.add(
+                                egui::Slider::new(&mut self.settings.delay_autoplay_secs, 0.0..=2.0)
+                                    .suffix("s")
+                                    .fixed_decimals(2),
+                            );
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Waveform {
+                        settings_header(ui, "Waveform");
+                        setting_row(ui, "Show waveform", |ui| {
+                            if pill_toggle(ui, &mut self.settings.show_waveform) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Show spectrogram", |ui| {
+                            if pill_toggle(ui, &mut self.settings.show_spectrogram) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Show channel selector", |ui| {
+                            if pill_toggle(ui, &mut self.settings.show_channel_selector) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Reset channel selector on new file", |ui| {
+                            if pill_toggle(ui, &mut self.settings.reset_channel_on_new_file) {
+                                self.save_state();
+                            }
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Export {
+                        settings_header(ui, "Export");
+                        setting_row(ui, "Gain adjustment", |ui| {
+                            egui::ComboBox::from_id_salt("export_gain_combo")
+                                .selected_text(self.settings.export_gain_mode.label())
+                                .show_ui(ui, |ui| {
+                                    for mode in [
+                                        ExportGainMode::Off,
+                                        ExportGainMode::NormalizeMinus1dB,
+                                        ExportGainMode::Normalize0dB,
+                                        ExportGainMode::ApplyPlayerGain,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.settings.export_gain_mode,
+                                            mode,
+                                            mode.label(),
+                                        );
+                                    }
+                                });
+                        });
+                        setting_row(ui, "Prefix filename", |ui| {
+                            pill_toggle(ui, &mut self.settings.export_prefix_enabled);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.settings.export_prefix)
+                                    .desired_width(120.0),
+                            );
+                        });
+                        setting_row(ui, "Suffix filename", |ui| {
+                            pill_toggle(ui, &mut self.settings.export_suffix_enabled);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.settings.export_suffix)
+                                    .desired_width(120.0),
+                            );
+                        });
+                        setting_row(ui, "Replace spaces with underscore", |ui| {
+                            pill_toggle(ui, &mut self.settings.export_replace_spaces);
+                        });
+                        setting_row(ui, "Force UCS naming on export", |ui| {
+                            pill_toggle(ui, &mut self.settings.force_ucs_naming);
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Columns {
+                        settings_header(ui, "Columns");
+                        egui::Grid::new("columns_grid")
+                            .num_columns(3)
+                            .spacing([28.0, 10.0])
+                            .show(ui, |ui| {
+                                col_toggle(ui, "Name", &mut self.settings.columns.name);
+                                col_toggle(ui, "Duration", &mut self.settings.columns.duration);
+                                col_toggle(ui, "Format", &mut self.settings.columns.format);
+                                ui.end_row();
+                                col_toggle(ui, "Channels", &mut self.settings.columns.channels);
+                                col_toggle(ui, "Library", &mut self.settings.columns.library);
+                                col_toggle(ui, "Description", &mut self.settings.columns.description);
+                                ui.end_row();
+                                col_toggle(ui, "Category", &mut self.settings.columns.category);
+                                col_toggle(ui, "UCS Category", &mut self.settings.columns.ucs_category);
+                                col_toggle(ui, "File Format", &mut self.settings.columns.file_format);
+                                ui.end_row();
+                            });
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::LocalDatabase {
+                        settings_header(ui, "Local Database");
+                        ui.label(
+                            RichText::new(format!(
+                                "Indexed sounds: {} ({} local folders added)",
+                                self.sounds.len(),
+                                self.local_folders.len()
+                            ))
+                            .color(TEXT_SECONDARY),
+                        );
+                        ui.add_space(8.0);
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Add Local Folder").color(Color32::WHITE))
+                                    .fill(ACCENT_BLUE)
+                                    .rounding(Rounding::same(14.0))
+                                    .min_size(Vec2::new(160.0, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            self.add_local_folder_dialog(now);
+                        }
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Ucs {
+                        settings_header(ui, "Universal Category System (UCS)");
+                        ui.label(
+                            RichText::new("SFXCraft supports UCS v8.2.1 category codes on built-in and exported files.")
+                                .color(TEXT_SECONDARY),
+                        );
+                        setting_row(ui, "Force UCS naming structure on export", |ui| {
+                            pill_toggle(ui, &mut self.settings.force_ucs_naming);
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    fn render_new_collection_modal(&mut self, ctx: &egui::Context, now: f64) {
+        let palette: [[u8; 3]; 6] = [
+            [242, 128, 92],
+            [78, 214, 102],
+            [86, 178, 246],
+            [188, 114, 248],
+            [246, 200, 74],
+            [242, 92, 146],
+        ];
+        egui::Window::new("New Collection")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label("Collection name:");
+                ui.text_edit_singleline(&mut self.new_collection_name);
+                ui.add_space(8.0);
+                ui.label("Color:");
+                ui.horizontal(|ui| {
+                    for (idx, col) in palette.iter().enumerate() {
+                        let c = Color32::from_rgb(col[0], col[1], col[2]);
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                        ui.painter().circle_filled(r.center(), 10.0, c);
+                        if idx == self.new_collection_color_idx {
+                            ui.painter().circle_stroke(
+                                r.center(),
+                                11.5,
+                                Stroke::new(2.0, Color32::WHITE),
+                            );
+                        }
+                        if resp.clicked() {
+                            self.new_collection_color_idx = idx;
+                        }
+                    }
+                });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Create").color(Color32::WHITE))
+                                .fill(ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        let name = self.new_collection_name.trim().to_string();
+                        if !name.is_empty() {
+                            let id = format!("col_{}", self.collections.len() + 1);
+                            self.collections.push(UserCollection {
+                                id,
+                                name: name.clone(),
+                                color: palette[self.new_collection_color_idx],
+                                sound_ids: Vec::new(),
+                            });
+                            self.new_collection_name.clear();
+                            self.show_new_collection_modal = false;
+                            self.save_state();
+                            self.set_toast(format!("Created collection '{}'", name), now);
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.show_new_collection_modal = false;
+                    }
+                });
+            });
+    }
+}
+
+fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, dot: Option<Color32>) -> bool {
+    let desired = Vec2::new(ui.available_width(), 24.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    if selected {
+        ui.painter().rect_filled(rect, 4.0, BG_PILL_ACTIVE);
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
+    }
+    let mut x = rect.left() + 8.0;
+    if let Some(c) = dot {
+        ui.painter()
+            .circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.5, c);
+        x += 16.0;
+    }
+    ui.painter().text(
+        Pos2::new(x, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.5),
+        if selected { Color32::WHITE } else { TEXT_PRIMARY },
+    );
+    resp.clicked()
+}
+
+fn left_cell(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui)) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, 18.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            content(ui);
+        },
+    );
+}
+
+fn header_btn(ui: &mut Ui, text: &str, width: f32, active: bool, asc: bool) -> bool {
+    let arrow = if active {
+        if asc { " ^" } else { " v" }
+    } else {
+        ""
+    };
+    let label = format!("{}{}", text, arrow);
+    let mut clicked = false;
+    left_cell(ui, width, |ui| {
+        if ui
+            .add(
+                egui::Button::new(
+                    RichText::new(label)
+                        .size(10.5)
+                        .color(if active { Color32::WHITE } else { TEXT_MUTED }),
+                )
+                .frame(false),
+            )
+            .clicked()
+        {
+            clicked = true;
+        }
+    });
+    clicked
+}
+
+fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool {
+    let size = Vec2::new(168.0, 196.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let bg = if resp.hovered() { BG_CARD_HOVER } else { BG_CARD };
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, bg);
+
+    let center = Pos2::new(rect.center().x, rect.top() + 78.0);
+    if matches!(icon, "star" | "globe" | "wave_circle") {
+        p.circle_filled(center, 54.0, badge_color);
+    } else {
+        let sq = Rect::from_center_size(center, Vec2::splat(106.0));
+        p.rect_filled(sq, 10.0, badge_color);
+    }
+
+    let stroke = Stroke::new(2.0, Color32::from_rgb(230, 230, 234));
+    match icon {
+        "star" => {
+            let mut pts = Vec::with_capacity(10);
+            for i in 0..10 {
+                let ang = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                let r = if i % 2 == 0 { 26.0 } else { 11.0 };
+                pts.push(Pos2::new(center.x + r * ang.cos(), center.y + r * ang.sin()));
+            }
+            p.add(Shape::closed_line(pts, stroke));
+        }
+        "globe" => {
+            p.circle_stroke(center, 24.0, stroke);
+            p.line_segment(
+                [Pos2::new(center.x - 22.0, center.y - 6.0), Pos2::new(center.x + 22.0, center.y - 6.0)],
+                stroke,
+            );
+            p.line_segment(
+                [Pos2::new(center.x - 22.0, center.y + 8.0), Pos2::new(center.x + 22.0, center.y + 8.0)],
+                stroke,
+            );
+        }
+        "wave_circle" => {
+            p.circle_stroke(center, 24.0, stroke);
+            for (dx, h) in [(-12.0, 6.0), (-6.0, 14.0), (0.0, 18.0), (6.0, 12.0), (12.0, 6.0)] {
+                p.line_segment(
+                    [Pos2::new(center.x + dx, center.y - h), Pos2::new(center.x + dx, center.y + h)],
+                    stroke,
+                );
+            }
+        }
+        "drive" => {
+            let box_r = Rect::from_center_size(Pos2::new(center.x, center.y + 6.0), Vec2::new(44.0, 24.0));
+            p.rect_stroke(box_r, 4.0, stroke);
+            p.line_segment(
+                [Pos2::new(center.x - 16.0, center.y - 16.0), Pos2::new(center.x + 16.0, center.y - 16.0)],
+                stroke,
+            );
+            p.line_segment(
+                [Pos2::new(center.x - 22.0, center.y - 4.0), Pos2::new(center.x - 16.0, center.y - 16.0)],
+                stroke,
+            );
+            p.line_segment(
+                [Pos2::new(center.x + 22.0, center.y - 4.0), Pos2::new(center.x + 16.0, center.y - 16.0)],
+                stroke,
+            );
+        }
+        "folder_plus" => {
+            let box_r = Rect::from_center_size(center, Vec2::new(42.0, 30.0));
+            p.rect_stroke(box_r, 4.0, stroke);
+            p.line_segment([Pos2::new(center.x - 8.0, center.y), Pos2::new(center.x + 8.0, center.y)], stroke);
+            p.line_segment([Pos2::new(center.x, center.y - 8.0), Pos2::new(center.x, center.y + 8.0)], stroke);
+        }
+        _ => {
+            for dy in [-12.0, 0.0, 12.0] {
+                p.line_segment(
+                    [Pos2::new(center.x - 18.0, center.y + dy), Pos2::new(center.x + 18.0, center.y + dy)],
+                    stroke,
+                );
+            }
+            p.circle_filled(Pos2::new(center.x - 6.0, center.y - 12.0), 4.0, Color32::WHITE);
+            p.circle_filled(Pos2::new(center.x + 8.0, center.y), 4.0, Color32::WHITE);
+            p.circle_filled(Pos2::new(center.x - 2.0, center.y + 12.0), 4.0, Color32::WHITE);
+        }
+    }
+
+    p.text(
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 22.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(13.0),
+        TEXT_PRIMARY,
+    );
+    resp.clicked()
+}
+
+fn curated_card(ui: &mut Ui, c: &CuratedCollection) -> bool {
+    let size = Vec2::new(164.0, 196.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, if resp.hovered() { BG_CARD_HOVER } else { BG_CARD });
+
+    let center = Pos2::new(rect.center().x, rect.top() + 78.0);
+    let ca = Color32::from_rgb(c.color_a[0], c.color_a[1], c.color_a[2]);
+    let cb = Color32::from_rgb(c.color_b[0], c.color_b[1], c.color_b[2]);
+    p.circle_filled(center, 54.0, cb);
+    p.circle_filled(Pos2::new(center.x - 10.0, center.y - 12.0), 40.0, ca);
+    p.circle_stroke(center, 54.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
+
+    let stroke = Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
+    match c.motif {
+        "waves" => {
+            for dy in [-8.0, 4.0, 16.0] {
+                p.line_segment([Pos2::new(center.x - 22.0, center.y + dy), Pos2::new(center.x + 22.0, center.y + dy)], stroke);
+            }
+        }
+        "slash" => {
+            p.line_segment([Pos2::new(center.x - 18.0, center.y + 18.0), Pos2::new(center.x + 18.0, center.y - 18.0)], stroke);
+            p.line_segment([Pos2::new(center.x - 10.0, center.y - 10.0), Pos2::new(center.x + 14.0, center.y + 14.0)], stroke);
+        }
+        "rings" => {
+            p.circle_stroke(center, 22.0, stroke);
+            p.circle_stroke(center, 11.0, stroke);
+        }
+        _ => {
+            for (dx, h) in [(-14.0, 8.0), (-7.0, 18.0), (0.0, 24.0), (7.0, 14.0), (14.0, 9.0)] {
+                p.line_segment([Pos2::new(center.x + dx, center.y - h), Pos2::new(center.x + dx, center.y + h)], stroke);
+            }
+        }
+    }
+
+    p.text(
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 22.0),
+        egui::Align2::LEFT_CENTER,
+        c.name,
+        FontId::proportional(13.0),
+        TEXT_PRIMARY,
+    );
+    resp.clicked()
+}
+
+fn collection_sphere_card(ui: &mut Ui, name: &str, color: Color32, count: usize) -> bool {
+    let size = Vec2::new(168.0, 198.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter();
+    p.rect_filled(rect, 8.0, if resp.hovered() { BG_CARD_HOVER } else { BG_CARD });
+
+    let center = Pos2::new(rect.center().x, rect.top() + 78.0);
+    p.circle_filled(center, 54.0, color);
+    p.circle_filled(
+        Pos2::new(center.x - 14.0, center.y - 14.0),
+        28.0,
+        Color32::from_rgba_unmultiplied(255, 255, 255, 48),
+    );
+    p.text(
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 26.0),
+        egui::Align2::LEFT_CENTER,
+        name,
+        FontId::proportional(13.0),
+        TEXT_PRIMARY,
+    );
+    p.text(
+        Pos2::new(rect.left() + 14.0, rect.bottom() - 10.0),
+        egui::Align2::LEFT_CENTER,
+        format!("{} sounds", count),
+        FontId::proportional(11.0),
+        TEXT_MUTED,
+    );
+    resp.clicked()
+}
+
+fn settings_header(ui: &mut Ui, title: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).size(15.0).color(TEXT_PRIMARY));
+        let rect = ui.available_rect_before_wrap();
+        let y = rect.center().y + 4.0;
+        ui.painter().line_segment(
+            [Pos2::new(rect.left() + 4.0, y), Pos2::new(rect.right(), y)],
+            Stroke::new(1.0, ACCENT_BLUE),
+        );
+    });
+    ui.add_space(10.0);
+}
+
+fn setting_row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            Vec2::new(260.0, 24.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(260.0);
+                ui.set_max_width(260.0);
+                ui.label(RichText::new(label).size(12.5).color(TEXT_SECONDARY));
+            },
+        );
+        control(ui);
+    });
+    ui.add_space(4.0);
+}
+
+fn pill_toggle(ui: &mut Ui, on: &mut bool) -> bool {
+    let desired = Vec2::new(34.0, 18.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+    }
+    let p = ui.painter();
+    let bg = if *on { ACCENT_BLUE } else { Color32::from_rgb(72, 72, 78) };
+    p.rect_filled(rect, Rounding::same(9.0), bg);
+    let knob_x = if *on { rect.right() - 9.0 } else { rect.left() + 9.0 };
+    p.circle_filled(Pos2::new(knob_x, rect.center().y), 6.5, Color32::WHITE);
+    resp.clicked()
+}
+
+fn col_toggle(ui: &mut Ui, label: &str, val: &mut bool) {
+    ui.horizontal(|ui| {
+        pill_toggle(ui, val);
+        ui.label(RichText::new(label).size(12.5).color(TEXT_PRIMARY));
+    });
+}

@@ -1,0 +1,507 @@
+use serde::{Deserialize, Serialize};
+use sfxcraft_core::{ChannelMode, SoundItem};
+use sfxcraft_dsp::{synthesize_sound, DecodedAudio};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AudioDeviceInfo {
+    pub name: String,
+    pub backend: String,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PluginFormat {
+    Clap,
+    Vst3,
+    AudioUnit,
+}
+
+impl PluginFormat {
+    pub fn label(&self) -> &'static str {
+        match self {
+            PluginFormat::Clap => "CLAP",
+            PluginFormat::Vst3 => "VST3",
+            PluginFormat::AudioUnit => "Audio Unit",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DiscoveredPlugin {
+    pub name: String,
+    pub format: PluginFormat,
+    pub path: PathBuf,
+    pub enabled: bool,
+}
+
+pub fn platform_audio_backend_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "WASAPI (CPAL)"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "CoreAudio (CPAL)"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "ALSA (CPAL)"
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        "WebAudio"
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "linux",
+        target_arch = "wasm32"
+    )))]
+    {
+        "CPAL"
+    }
+}
+
+pub fn enumerate_output_devices() -> Vec<AudioDeviceInfo> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::default_host();
+        let backend = platform_audio_backend_name().to_string();
+        let default_name = host
+            .default_output_device()
+            .and_then(|d| d.name().ok())
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        if let Ok(devs) = host.output_devices() {
+            for d in devs {
+                if let Ok(name) = d.name() {
+                    out.push(AudioDeviceInfo {
+                        is_default: name == default_name,
+                        name,
+                        backend: backend.clone(),
+                    });
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push(AudioDeviceInfo {
+                name: "Default System Output".to_string(),
+                backend,
+                is_default: true,
+            });
+        }
+        out
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        vec![AudioDeviceInfo {
+            name: "WebAudio Default Output".to_string(),
+            backend: "WebAudio".to_string(),
+            is_default: true,
+        }]
+    }
+}
+
+/// Scans standard OS plugin directories for CLAP, VST3, and Audio Unit bundles.
+pub fn scan_installed_plugins() -> Vec<DiscoveredPlugin> {
+    let mut found = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut dirs: Vec<(PathBuf, PluginFormat, &str)> = Vec::new();
+        #[cfg(target_os = "windows")]
+        {
+            dirs.push((PathBuf::from(r"C:\Program Files\Common Files\CLAP"), PluginFormat::Clap, "clap"));
+            dirs.push((PathBuf::from(r"C:\Program Files\Common Files\VST3"), PluginFormat::Vst3, "vst3"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            dirs.push((PathBuf::from("/Library/Audio/Plug-Ins/CLAP"), PluginFormat::Clap, "clap"));
+            dirs.push((PathBuf::from("/Library/Audio/Plug-Ins/VST3"), PluginFormat::Vst3, "vst3"));
+            dirs.push((PathBuf::from("/Library/Audio/Plug-Ins/Components"), PluginFormat::AudioUnit, "component"));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            dirs.push((PathBuf::from("/usr/lib/clap"), PluginFormat::Clap, "clap"));
+            dirs.push((PathBuf::from("/usr/lib/vst3"), PluginFormat::Vst3, "vst3"));
+        }
+
+        for (dir, fmt, ext) in dirs {
+            if !dir.exists() {
+                continue;
+            }
+            for entry in walkdir::WalkDir::new(&dir).max_depth(2).into_iter().flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false) {
+                    let name = p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Plugin")
+                        .to_string();
+                    found.push(DiscoveredPlugin {
+                        name,
+                        format: fmt,
+                        path: p.to_path_buf(),
+                        enabled: false,
+                    });
+                    if found.len() >= 64 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native_engine {
+    use super::*;
+    use rayon::prelude::*;
+    use rodio::{buffer::SamplesBuffer, Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+    use std::fs::File;
+    use std::io::BufReader;
+    use std::time::Instant;
+    use walkdir::WalkDir;
+
+    pub struct AudioEngine {
+        _stream: Option<OutputStream>,
+        handle: Option<OutputStreamHandle>,
+        sink: Option<Sink>,
+        pub devices: Vec<AudioDeviceInfo>,
+        pub device_name: String,
+        pub plugins: Vec<DiscoveredPlugin>,
+        pub is_playing: bool,
+        pub play_started_at: Option<Instant>,
+        pub play_start_norm: f32,
+        pub play_end_norm: f32,
+        pub play_duration_secs: f32,
+        pub current_playhead_norm: f32,
+        pub looping: bool,
+    }
+
+    impl Default for AudioEngine {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl AudioEngine {
+        pub fn new() -> Self {
+            let devices = enumerate_output_devices();
+            let device_name = devices
+                .iter()
+                .find(|d| d.is_default)
+                .or_else(|| devices.first())
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| "Default System Output".to_string());
+            let plugins = scan_installed_plugins();
+
+            match OutputStream::try_default() {
+                Ok((stream, handle)) => Self {
+                    _stream: Some(stream),
+                    handle: Some(handle),
+                    sink: None,
+                    devices,
+                    device_name,
+                    plugins,
+                    is_playing: false,
+                    play_started_at: None,
+                    play_start_norm: 0.0,
+                    play_end_norm: 1.0,
+                    play_duration_secs: 0.0,
+                    current_playhead_norm: 0.0,
+                    looping: false,
+                },
+                Err(_) => Self {
+                    _stream: None,
+                    handle: None,
+                    sink: None,
+                    devices,
+                    device_name: "No audio output device detected".to_string(),
+                    plugins,
+                    is_playing: false,
+                    play_started_at: None,
+                    play_start_norm: 0.0,
+                    play_end_norm: 1.0,
+                    play_duration_secs: 0.0,
+                    current_playhead_norm: 0.0,
+                    looping: false,
+                },
+            }
+        }
+
+        pub fn stop(&mut self) {
+            if let Some(sink) = self.sink.take() {
+                sink.stop();
+            }
+            self.is_playing = false;
+            self.play_started_at = None;
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        pub fn play_processed(
+            &mut self,
+            source: &DecodedAudio,
+            sel_start_norm: f32,
+            sel_end_norm: f32,
+            pitch_semitones: f32,
+            gain_db: f32,
+            reverse: bool,
+            channel_mode: ChannelMode,
+            looping: bool,
+        ) {
+            self.stop();
+            let processed = source.process_region(
+                sel_start_norm,
+                sel_end_norm,
+                pitch_semitones,
+                gain_db,
+                reverse,
+                channel_mode,
+                None,
+            );
+            let dur = processed.duration_secs().max(0.01);
+            self.play_start_norm = sel_start_norm.min(sel_end_norm).clamp(0.0, 0.99);
+            self.play_end_norm = sel_start_norm
+                .max(sel_end_norm)
+                .clamp(self.play_start_norm + 0.005, 1.0);
+            self.play_duration_secs = dur;
+            self.current_playhead_norm = self.play_start_norm;
+            self.looping = looping;
+            self.play_started_at = Some(Instant::now());
+            self.is_playing = true;
+
+            if let Some(handle) = &self.handle {
+                if let Ok(sink) = Sink::try_new(handle) {
+                    let buf = SamplesBuffer::new(
+                        processed.channels,
+                        processed.sample_rate,
+                        processed.samples,
+                    );
+                    if looping {
+                        sink.append(buf.repeat_infinite());
+                    } else {
+                        sink.append(buf);
+                    }
+                    sink.play();
+                    self.sink = Some(sink);
+                }
+            }
+        }
+
+        pub fn tick(&mut self) -> bool {
+            if !self.is_playing {
+                return false;
+            }
+            let Some(started) = self.play_started_at else {
+                self.is_playing = false;
+                return false;
+            };
+            let elapsed = started.elapsed().as_secs_f32();
+            let span = (self.play_end_norm - self.play_start_norm).max(0.001);
+            if self.play_duration_secs <= 0.001 {
+                self.is_playing = false;
+                return true;
+            }
+            if self.looping {
+                let frac = (elapsed % self.play_duration_secs) / self.play_duration_secs;
+                self.current_playhead_norm = self.play_start_norm + frac * span;
+                false
+            } else if elapsed >= self.play_duration_secs {
+                self.current_playhead_norm = self.play_start_norm;
+                self.is_playing = false;
+                self.play_started_at = None;
+                self.sink = None;
+                true
+            } else {
+                let frac = (elapsed / self.play_duration_secs).clamp(0.0, 1.0);
+                self.current_playhead_norm = self.play_start_norm + frac * span;
+                false
+            }
+        }
+    }
+
+    pub fn decode_sound_item(item: &SoundItem) -> Result<DecodedAudio, String> {
+        if let Some(kind) = &item.synth_kind {
+            return Ok(synthesize_sound(kind, item.sample_rate));
+        }
+        let Some(path) = &item.file_path else {
+            return Err("Sound has no file path or synthesizer source".to_string());
+        };
+        let file = File::open(path).map_err(|e| format!("Failed to open {}: {}", path.display(), e))?;
+        let decoder = Decoder::new(BufReader::new(file))
+            .map_err(|e| format!("Failed to decode {}: {}", path.display(), e))?;
+        let sample_rate = decoder.sample_rate();
+        let channels = decoder.channels();
+        let samples: Vec<f32> = decoder.convert_samples::<f32>().collect();
+        Ok(DecodedAudio {
+            samples,
+            sample_rate,
+            channels,
+        })
+    }
+
+    pub fn scan_local_folder(root: &Path) -> Vec<SoundItem> {
+        let pack_name = root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Local Folder")
+            .to_string();
+
+        let paths: Vec<PathBuf> = WalkDir::new(root)
+            .max_depth(6)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.into_path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| matches!(e.to_ascii_lowercase().as_str(), "wav" | "ogg" | "mp3" | "flac"))
+                    .unwrap_or(false)
+            })
+            .collect();
+
+        paths
+            .par_iter()
+            .map(|path| {
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("wav")
+                    .to_ascii_lowercase();
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Audio")
+                    .to_string();
+                let rel_parent = path
+                    .parent()
+                    .and_then(|p| p.strip_prefix(root).ok())
+                    .and_then(|p| p.to_str())
+                    .unwrap_or("")
+                    .replace('\\', "/");
+                let subfolder = if rel_parent.is_empty() {
+                    "Root".to_string()
+                } else {
+                    rel_parent
+                };
+                let category = path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Local")
+                    .to_string();
+
+                let (dur, sr, bd, ch) = if ext == "wav" {
+                    if let Ok(r) = hound::WavReader::open(path) {
+                        let spec = r.spec();
+                        let frames = r.duration();
+                        let d = if spec.sample_rate > 0 {
+                            frames as f32 / spec.sample_rate as f32
+                        } else {
+                            1.0
+                        };
+                        (d, spec.sample_rate, spec.bits_per_sample, spec.channels)
+                    } else {
+                        (1.0, 48000, 24, 2)
+                    }
+                } else {
+                    (2.0, 44100, 16, 2)
+                };
+
+                SoundItem {
+                    id: format!("file:{}", path.display()),
+                    name: stem,
+                    file_path: Some(path.clone()),
+                    synth_kind: None,
+                    duration_secs: dur,
+                    sample_rate: sr,
+                    bit_depth: bd,
+                    channels: ch,
+                    pack_name: pack_name.clone(),
+                    subfolder: subfolder.clone(),
+                    library_path: format!("{}/{}", pack_name, subfolder),
+                    description: String::new(),
+                    category,
+                    ucs_code: "LOCAL".to_string(),
+                    file_format: ext,
+                    is_local_disk: true,
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_engine {
+    use super::*;
+
+    pub struct AudioEngine {
+        pub devices: Vec<AudioDeviceInfo>,
+        pub device_name: String,
+        pub plugins: Vec<DiscoveredPlugin>,
+        pub is_playing: bool,
+        pub current_playhead_norm: f32,
+        pub looping: bool,
+    }
+
+    impl Default for AudioEngine {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl AudioEngine {
+        pub fn new() -> Self {
+            Self {
+                devices: enumerate_output_devices(),
+                device_name: "WebAudio Default Output".to_string(),
+                plugins: Vec::new(),
+                is_playing: false,
+                current_playhead_norm: 0.0,
+                looping: false,
+            }
+        }
+        pub fn stop(&mut self) {
+            self.is_playing = false;
+        }
+        #[allow(clippy::too_many_arguments)]
+        pub fn play_processed(
+            &mut self,
+            _source: &DecodedAudio,
+            sel_start_norm: f32,
+            _sel_end_norm: f32,
+            _pitch_semitones: f32,
+            _gain_db: f32,
+            _reverse: bool,
+            _channel_mode: ChannelMode,
+            looping: bool,
+        ) {
+            self.current_playhead_norm = sel_start_norm;
+            self.looping = looping;
+            self.is_playing = true;
+        }
+        pub fn tick(&mut self) -> bool {
+            false
+        }
+    }
+
+    pub fn decode_sound_item(item: &SoundItem) -> Result<DecodedAudio, String> {
+        if let Some(kind) = &item.synth_kind {
+            return Ok(synthesize_sound(kind, item.sample_rate));
+        }
+        Err("Local disk files unavailable in WASM sandbox".to_string())
+    }
+
+    pub fn scan_local_folder(_root: &Path) -> Vec<SoundItem> {
+        Vec::new()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_engine::*;
+#[cfg(target_arch = "wasm32")]
+pub use wasm_engine::*;

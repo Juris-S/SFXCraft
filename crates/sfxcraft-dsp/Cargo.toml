@@ -1,0 +1,11 @@
+[package]
+name = "sfxcraft-dsp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sfxcraft-core = { path = "../sfxcraft-core" }
+hound = "3.5"
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }

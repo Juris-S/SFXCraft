@@ -1,0 +1,17 @@
+[package]
+name = "sfxcraft-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sfxcraft-core = { path = "../sfxcraft-core" }
+sfxcraft-dsp = { path = "../sfxcraft-dsp" }
+serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = "0.15"
+hound = "3.5"
+rodio = { version = "0.19", default-features = false, features = ["wav", "vorbis", "mp3", "flac"] }
+walkdir = "2"
+rayon = "1.10"

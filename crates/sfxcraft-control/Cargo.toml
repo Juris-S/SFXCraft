@@ -1,0 +1,11 @@
+[package]
+name = "sfxcraft-control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sfxcraft-core = { path = "../sfxcraft-core" }
+sfxcraft-audio = { path = "../sfxcraft-audio" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

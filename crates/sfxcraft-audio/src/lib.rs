@@ -165,6 +165,106 @@ mod native_engine {
     use std::time::Instant;
     use walkdir::WalkDir;
 
+    // (duration_secs, sample_rate, bit_depth, channels), read from file headers only.
+    fn probe_audio_file(path: &Path, ext: &str) -> Option<(f32, u32, u16, u16)> {
+        match ext {
+            "wav" => probe_wav(path),
+            "flac" => probe_flac(path),
+            "mp3" => probe_mp3(path),
+            "ogg" => probe_ogg(path),
+            _ => None,
+        }
+    }
+
+    fn probe_wav(path: &Path) -> Option<(f32, u32, u16, u16)> {
+        let reader = hound::WavReader::open(path).ok()?;
+        let spec = reader.spec();
+        let duration = reader.duration() as f32 / spec.sample_rate.max(1) as f32;
+        Some((duration, spec.sample_rate, spec.bits_per_sample, spec.channels))
+    }
+
+    fn probe_flac(path: &Path) -> Option<(f32, u32, u16, u16)> {
+        let reader = claxon::FlacReader::open(path).ok()?;
+        let info = reader.streaminfo();
+        let sample_rate = info.sample_rate;
+        let samples = info.samples?;
+        Some((
+            samples as f32 / sample_rate.max(1) as f32,
+            sample_rate,
+            info.bits_per_sample as u16,
+            info.channels as u16,
+        ))
+    }
+
+    fn probe_mp3(path: &Path) -> Option<(f32, u32, u16, u16)> {
+        use symphonia::core::formats::FormatOptions;
+        use symphonia::core::io::MediaSourceStream;
+        use symphonia::core::meta::MetadataOptions;
+        use symphonia::core::probe::Hint;
+
+        let source = File::open(path).ok()?;
+        let mss = MediaSourceStream::new(Box::new(source), Default::default());
+        let mut hint = Hint::new();
+        hint.with_extension("mp3");
+        let probed = symphonia::default::get_probe()
+            .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+            .ok()?;
+        let params = &probed.format.default_track()?.codec_params;
+        let sample_rate = params.sample_rate?;
+        let frames = params.n_frames?;
+        Some((
+            frames as f32 / sample_rate.max(1) as f32,
+            sample_rate,
+            16,
+            params.channels.map(|c| c.count() as u16).unwrap_or(2),
+        ))
+    }
+
+    fn probe_ogg(path: &Path) -> Option<(f32, u32, u16, u16)> {
+        let reader =
+            lewton::inside_ogg::OggStreamReader::new(BufReader::new(File::open(path).ok()?)).ok()?;
+        let sample_rate = reader.ident_hdr.audio_sample_rate;
+        let channels = reader.ident_hdr.audio_channels;
+        // shortcut: reads the last Ogg page granule, so chained streams report only their last stream
+        let samples = ogg_last_page_granule(path)?;
+        Some((
+            samples as f32 / sample_rate.max(1) as f32,
+            sample_rate,
+            16,
+            channels as u16,
+        ))
+    }
+
+    fn ogg_last_page_granule(path: &Path) -> Option<u64> {
+        use std::io::{Read, Seek, SeekFrom};
+
+        let mut file = File::open(path).ok()?;
+        let len = file.metadata().ok()?.len();
+        let tail = len.min(64 * 1024) as usize;
+        let mut buf = vec![0u8; tail];
+        file.seek(SeekFrom::Start(len - tail as u64)).ok()?;
+        file.read_exact(&mut buf).ok()?;
+
+        let mut granule = None;
+        let mut i = 0;
+        while i + 27 <= buf.len() {
+            if &buf[i..i + 4] != b"OggS" {
+                i += 1;
+                continue;
+            }
+            let g = u64::from_le_bytes(buf[i + 6..i + 14].try_into().ok()?);
+            let segments = buf[i + 26] as usize;
+            let table_end = i + 27 + segments;
+            if table_end > buf.len() {
+                break;
+            }
+            let body: usize = buf[i + 27..table_end].iter().map(|s| *s as usize).sum();
+            granule = Some(g);
+            i = table_end + body;
+        }
+        granule
+    }
+
     pub struct AudioEngine {
         _stream: Option<OutputStream>,
         handle: Option<OutputStreamHandle>,
@@ -395,22 +495,8 @@ mod native_engine {
                     .unwrap_or("Local")
                     .to_string();
 
-                let (dur, sr, bd, ch) = if ext == "wav" {
-                    if let Ok(r) = hound::WavReader::open(path) {
-                        let spec = r.spec();
-                        let frames = r.duration();
-                        let d = if spec.sample_rate > 0 {
-                            frames as f32 / spec.sample_rate as f32
-                        } else {
-                            1.0
-                        };
-                        (d, spec.sample_rate, spec.bits_per_sample, spec.channels)
-                    } else {
-                        (1.0, 48000, 24, 2)
-                    }
-                } else {
-                    (2.0, 44100, 16, 2)
-                };
+                let (dur, sr, bd, ch) =
+                    probe_audio_file(path, &ext).unwrap_or((2.0, 44100, 16, 2));
 
                 SoundItem {
                     id: format!("file:{}", path.display()),

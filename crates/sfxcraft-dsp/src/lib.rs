@@ -39,7 +39,11 @@ impl MidiNoteEvent {
 
 /// Stereo mixer bus for layering multiple clips with per-bus gain and soft clipping.
 pub fn mix_stereo_buffers(buffers: &[(&DecodedAudio, f32)], sample_rate: u32) -> DecodedAudio {
-    let max_frames = buffers.iter().map(|(b, _)| b.frame_count()).max().unwrap_or(0);
+    let max_frames = buffers
+        .iter()
+        .map(|(b, _)| b.frame_count())
+        .max()
+        .unwrap_or(0);
     let mut mixed = vec![0.0f32; max_frames * 2];
     for (buf, gain) in buffers {
         let ch = buf.channels.max(1) as usize;
@@ -133,7 +137,9 @@ impl DecodedAudio {
             .map(|col| {
                 let center = (col * frames) / cols;
                 let win = 128usize.min(frames);
-                let start = center.saturating_sub(win / 2).min(frames.saturating_sub(win));
+                let start = center
+                    .saturating_sub(win / 2)
+                    .min(frames.saturating_sub(win));
                 let mut row = vec![0.0f32; bands];
                 for (band, slot) in row.iter_mut().enumerate() {
                     let t = band as f32 / (bands - 1) as f32;
@@ -218,7 +224,9 @@ impl DecodedAudio {
         let s_norm = sel_start_norm.min(sel_end_norm).clamp(0.0, 0.99);
         let e_norm = sel_start_norm.max(sel_end_norm).clamp(s_norm + 0.005, 1.0);
         let start_f = (s_norm * frames as f32) as usize;
-        let end_f = ((e_norm * frames as f32) as usize).max(start_f + 1).min(frames);
+        let end_f = ((e_norm * frames as f32) as usize)
+            .max(start_f + 1)
+            .min(frames);
 
         let mut stereo: Vec<[f32; 2]> = Vec::with_capacity(end_f - start_f);
         for f in start_f..end_f {
@@ -304,7 +312,9 @@ pub fn export_wav(audio: &DecodedAudio, path: &Path) -> Result<(), String> {
             .write_sample(clamped)
             .map_err(|e| format!("Write error: {}", e))?;
     }
-    writer.finalize().map_err(|e| format!("Finalize error: {}", e))
+    writer
+        .finalize()
+        .map_err(|e| format!("Finalize error: {}", e))
 }
 
 fn lcg_noise(seed: &mut u32) -> f32 {
@@ -360,7 +370,9 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 let base = 420.0 + v as f32 * 55.0;
                 let freq = base * (1.0 + 0.45 * (-t * 28.0).exp());
                 let env = (-t * 16.0).exp() * (t * 240.0).min(1.0);
-                let s = ((TAU * freq * t).sin() * 0.7 + (TAU * freq * 2.0 * t).sin() * 0.25) * env * 0.75;
+                let s = ((TAU * freq * t).sin() * 0.7 + (TAU * freq * 2.0 * t).sin() * 0.25)
+                    * env
+                    * 0.75;
                 (s, s)
             }
             SynthKind::UiCancel(v) => {
@@ -368,7 +380,9 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 let f1 = 270.0 + v as f32 * 18.0;
                 let freq = if t < 0.11 { f0 } else { f1 };
                 let env = (-t * 10.5).exp() * (t * 200.0).min(1.0);
-                let s = ((TAU * freq * t).sin() * 0.65 + (TAU * freq * 1.5 * t).sin() * 0.2) * env * 0.7;
+                let s = ((TAU * freq * t).sin() * 0.65 + (TAU * freq * 1.5 * t).sin() * 0.2)
+                    * env
+                    * 0.7;
                 (s, s)
             }
             SynthKind::UiClick(v) => {
@@ -397,13 +411,18 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 let idx = ((t / 0.11) as usize).min(3);
                 let local_t = t - idx as f32 * 0.11;
                 let env = (-local_t * 4.5).exp() * (local_t * 160.0).min(1.0);
-                let s = ((TAU * notes[idx] * t).sin() * 0.6 + (TAU * notes[idx] * 2.0 * t).sin() * 0.2) * env * 0.65;
+                let s = ((TAU * notes[idx] * t).sin() * 0.6
+                    + (TAU * notes[idx] * 2.0 * t).sin() * 0.2)
+                    * env
+                    * 0.65;
                 (s, s * 0.95)
             }
             SynthKind::AlertPing(v) => {
                 let freq = 880.0 + v as f32 * 110.0;
                 let env = (-t * 5.5).exp() * (1.0 + 0.15 * (TAU * 12.0 * t).sin());
-                let s = ((TAU * freq * t).sin() * 0.7 + (TAU * freq * 3.0 * t).sin() * 0.15) * env * 0.6;
+                let s = ((TAU * freq * t).sin() * 0.7 + (TAU * freq * 3.0 * t).sin() * 0.15)
+                    * env
+                    * 0.6;
                 (s, s)
             }
             SynthKind::LevelUp(v) => {
@@ -413,7 +432,9 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 let env = (-(t - idx as f32 * 0.14).max(0.0) * 3.2).exp() * (1.0 - u).powf(0.4);
                 let f = base * ratios[idx];
                 let l = ((TAU * f * t).sin() * 0.5 + (TAU * f * 2.0 * t).sin() * 0.25) * env * 0.7;
-                let r = ((TAU * (f * 1.004) * t).sin() * 0.5 + (TAU * f * 2.0 * t).sin() * 0.25) * env * 0.7;
+                let r = ((TAU * (f * 1.004) * t).sin() * 0.5 + (TAU * f * 2.0 * t).sin() * 0.25)
+                    * env
+                    * 0.7;
                 (l, r)
             }
             SynthKind::DaggerSwing(v) => {
@@ -422,7 +443,10 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 lp_l += alpha * (n1 - lp_l);
                 lp_r += alpha * (n2 - lp_r);
                 let whoosh = (n1 - lp_l) * sweep * 0.85;
-                (whoosh * (1.0 - u * 0.5), (n2 - lp_r) * sweep * 0.85 * (0.5 + u * 0.5))
+                (
+                    whoosh * (1.0 - u * 0.5),
+                    (n2 - lp_r) * sweep * 0.85 * (0.5 + u * 0.5),
+                )
             }
             SynthKind::SwordUnsheathe(v) => {
                 let env = (t * 14.0).min(1.0) * (-t * 3.2).exp();
@@ -430,7 +454,10 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                     + (TAU * (3850.0 + v as f32 * 180.0) * t).sin() * 0.18;
                 lp_l += 0.25 * (n1 - lp_l);
                 let scrape = (n1 - lp_l) * 0.45 * (1.0 - u);
-                ((ring + scrape) * env * 0.8, (ring * 0.9 + scrape) * env * 0.8)
+                (
+                    (ring + scrape) * env * 0.8,
+                    (ring * 0.9 + scrape) * env * 0.8,
+                )
             }
             SynthKind::HeavyPunch(v) => {
                 let freq = (135.0 + v as f32 * 15.0) * (-t * 14.0).exp() + 36.0;
@@ -456,7 +483,10 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 lp_r += 0.14 * (n2 - lp_r);
                 let env = (u * 10.0).min(1.0) * ((1.0 - u) * 10.0).min(1.0);
                 let drop = if (i % 3800) < 40 { n1 * 0.25 } else { 0.0 };
-                ((lp_l * 0.35 + n1 * 0.12 + drop) * env, (lp_r * 0.35 + n2 * 0.12) * env)
+                (
+                    (lp_l * 0.35 + n1 * 0.12 + drop) * env,
+                    (lp_r * 0.35 + n2 * 0.12) * env,
+                )
             }
             SynthKind::WindGust => {
                 let swell = (u * std::f32::consts::PI).sin().powf(1.2);
@@ -464,7 +494,10 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 lp_l += alpha * (n1 - lp_l);
                 lp_r += alpha * (n2 - lp_r);
                 let whistle = (TAU * (310.0 + 90.0 * swell) * t).sin() * 0.08 * swell;
-                ((lp_l * 0.8 + whistle) * swell, (lp_r * 0.8 - whistle * 0.6) * swell)
+                (
+                    (lp_l * 0.8 + whistle) * swell,
+                    (lp_r * 0.8 - whistle * 0.6) * swell,
+                )
             }
             SynthKind::ForestBirds => {
                 lp_l += 0.03 * (n1 - lp_l);
@@ -507,7 +540,9 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 let f = 320.0 + v as f32 * 50.0 + u * 640.0;
                 let env = (u * 12.0).min(1.0) * (1.0 - u).powf(0.7);
                 let l = ((TAU * f * t).sin() * 0.45 + (TAU * f * 1.5 * t).sin() * 0.25) * env * 0.7;
-                let r = ((TAU * (f * 1.01) * t).sin() * 0.45 + (TAU * f * 1.5 * t).sin() * 0.25) * env * 0.7;
+                let r = ((TAU * (f * 1.01) * t).sin() * 0.45 + (TAU * f * 1.5 * t).sin() * 0.25)
+                    * env
+                    * 0.7;
                 (l, r)
             }
             SynthKind::WarpCharge(v) => {
@@ -521,8 +556,18 @@ pub fn synthesize_sound(kind: &SynthKind, sample_rate: u32) -> DecodedAudio {
                 let f = 587.33 * (1.0 + v as f32 * 0.12);
                 let env = (u * 6.0).min(1.0) * (1.0 - u).powf(1.3);
                 let mod_ = 0.65 + 0.35 * (TAU * 7.5 * t).sin();
-                let l = ((TAU * f * t).sin() * 0.4 + (TAU * f * 1.5 * t).sin() * 0.3 + (TAU * f * 2.0 * t).sin() * 0.2) * env * mod_ * 0.65;
-                let r = ((TAU * (f * 1.005) * t).sin() * 0.4 + (TAU * f * 1.5 * t).sin() * 0.3 + (TAU * f * 2.0 * t).sin() * 0.2) * env * mod_ * 0.65;
+                let l = ((TAU * f * t).sin() * 0.4
+                    + (TAU * f * 1.5 * t).sin() * 0.3
+                    + (TAU * f * 2.0 * t).sin() * 0.2)
+                    * env
+                    * mod_
+                    * 0.65;
+                let r = ((TAU * (f * 1.005) * t).sin() * 0.4
+                    + (TAU * f * 1.5 * t).sin() * 0.3
+                    + (TAU * f * 2.0 * t).sin() * 0.2)
+                    * env
+                    * mod_
+                    * 0.65;
                 (l, r)
             }
             SynthKind::FireballCast(v) => {

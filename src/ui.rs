@@ -86,7 +86,9 @@ pub struct SFXCraftApp {
 
     pub sort_col: SortColumn,
     pub sort_asc: bool,
-    pub regex_search_mode: bool,
+    pub search_history_pos: usize,
+    pub exclude_words: String,
+    pub match_exactly: String,
     pub settings_filter: String,
     pub show_waveform_panel: bool,
     pub show_new_collection_modal: bool,
@@ -159,9 +161,15 @@ impl SFXCraftApp {
         let start_view = match initial_view.as_deref() {
             Some("home") => (ViewKind::Home, "Home".to_string()),
             Some("starred") => (ViewKind::Starred, "Starred".to_string()),
-            Some("curated") => (ViewKind::CuratedCollectionsGrid, "Curated Collections".to_string()),
+            Some("curated") => (
+                ViewKind::CuratedCollectionsGrid,
+                "Curated Collections".to_string(),
+            ),
             Some("collections") => (ViewKind::MyCollectionsGrid, "My Collections".to_string()),
-            Some("settings") => (ViewKind::Settings(SettingsSection::Playback), "Settings".to_string()),
+            Some("settings") => (
+                ViewKind::Settings(SettingsSection::Playback),
+                "Settings".to_string(),
+            ),
             _ => (
                 ViewKind::Subfolder {
                     pack: "UI & Interface Essentials".to_string(),
@@ -196,7 +204,12 @@ impl SFXCraftApp {
             enabled_packs,
             expanded_packs,
             search_history: if persisted.search_history.is_empty() {
-                vec!["button".into(), "dagger".into(), "coin".into(), "rain".into()]
+                vec![
+                    "button".into(),
+                    "dagger".into(),
+                    "coin".into(),
+                    "rain".into(),
+                ]
             } else {
                 persisted.search_history
             },
@@ -204,9 +217,11 @@ impl SFXCraftApp {
             tabs,
             active_tab: 0,
             next_tab_id: 3,
-            sort_col: SortColumn::Name,
+            sort_col: SortColumn::BestMatch,
             sort_asc: true,
-            regex_search_mode: false,
+            search_history_pos: 0,
+            exclude_words: String::new(),
+            match_exactly: String::new(),
             settings_filter: String::new(),
             show_waveform_panel: true,
             show_new_collection_modal: false,
@@ -373,7 +388,9 @@ impl SFXCraftApp {
                 let scanned = scan_local_folder(&folder);
                 let count = scanned.len();
                 for s in &scanned {
-                    self.enabled_packs.entry(s.pack_name.clone()).or_insert(true);
+                    self.enabled_packs
+                        .entry(s.pack_name.clone())
+                        .or_insert(true);
                 }
                 if let Some(pack_name) = folder.file_name().and_then(|s| s.to_str()) {
                     self.expanded_packs.insert(pack_name.to_string());
@@ -413,68 +430,74 @@ impl SFXCraftApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-        let Some(sound_id) = self.selected_sound_id.clone() else {
-            return;
-        };
-        let Some(item) = self.sounds.iter().find(|s| s.id == sound_id).cloned() else {
-            return;
-        };
-        let Some(decoded) = self.active_decoded.clone() else {
-            return;
-        };
-
-        let mut base = if self.settings.force_ucs_naming {
-            format!("{}_{}", item.ucs_code, item.name)
-        } else {
-            item.name.clone()
-        };
-        if self.settings.export_prefix_enabled && !self.settings.export_prefix.is_empty() {
-            base = format!("{}{}", self.settings.export_prefix, base);
-        }
-        if self.settings.export_suffix_enabled && !self.settings.export_suffix.is_empty() {
-            base = format!("{}{}", base, self.settings.export_suffix);
-        }
-        if self.settings.export_replace_spaces {
-            base = base
-                .chars()
-                .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
-                .collect();
-        }
-        if base.len() > self.settings.export_max_len {
-            base.truncate(self.settings.export_max_len);
-        }
-        let suggested = format!("{}.wav", base);
-
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("Export Processed Sound (WAV)")
-            .set_file_name(&suggested)
-            .add_filter("WAV Audio", &["wav"])
-            .save_file()
-        {
-            let norm_target = match self.settings.export_gain_mode {
-                ExportGainMode::Off => None,
-                ExportGainMode::NormalizeMinus1dB => Some(-1.0),
-                ExportGainMode::Normalize0dB => Some(0.0),
-                ExportGainMode::ApplyPlayerGain => None,
+            let Some(sound_id) = self.selected_sound_id.clone() else {
+                return;
             };
-            let gain = match self.settings.export_gain_mode {
-                ExportGainMode::ApplyPlayerGain => self.gain_db,
-                _ => 0.0,
+            let Some(item) = self.sounds.iter().find(|s| s.id == sound_id).cloned() else {
+                return;
             };
-            let processed = decoded.process_region(
-                self.sel_start_norm,
-                self.sel_end_norm,
-                self.pitch_semitones,
-                gain,
-                self.reverse_playback,
-                self.channel_mode,
-                norm_target,
-            );
-            match export_wav(&processed, &path) {
-                Ok(()) => self.set_toast(format!("Exported {}", path.display()), now),
-                Err(e) => self.set_toast(format!("Export failed: {}", e), now),
+            let Some(decoded) = self.active_decoded.clone() else {
+                return;
+            };
+
+            let mut base = if self.settings.force_ucs_naming {
+                format!("{}_{}", item.ucs_code, item.name)
+            } else {
+                item.name.clone()
+            };
+            if self.settings.export_prefix_enabled && !self.settings.export_prefix.is_empty() {
+                base = format!("{}{}", self.settings.export_prefix, base);
             }
-        }
+            if self.settings.export_suffix_enabled && !self.settings.export_suffix.is_empty() {
+                base = format!("{}{}", base, self.settings.export_suffix);
+            }
+            if self.settings.export_replace_spaces {
+                base = base
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+            }
+            if base.len() > self.settings.export_max_len {
+                base.truncate(self.settings.export_max_len);
+            }
+            let suggested = format!("{}.wav", base);
+
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Export Processed Sound (WAV)")
+                .set_file_name(&suggested)
+                .add_filter("WAV Audio", &["wav"])
+                .save_file()
+            {
+                let norm_target = match self.settings.export_gain_mode {
+                    ExportGainMode::Off => None,
+                    ExportGainMode::NormalizeMinus1dB => Some(-1.0),
+                    ExportGainMode::Normalize0dB => Some(0.0),
+                    ExportGainMode::ApplyPlayerGain => None,
+                };
+                let gain = match self.settings.export_gain_mode {
+                    ExportGainMode::ApplyPlayerGain => self.gain_db,
+                    _ => 0.0,
+                };
+                let processed = decoded.process_region(
+                    self.sel_start_norm,
+                    self.sel_end_norm,
+                    self.pitch_semitones,
+                    gain,
+                    self.reverse_playback,
+                    self.channel_mode,
+                    norm_target,
+                );
+                match export_wav(&processed, &path) {
+                    Ok(()) => self.set_toast(format!("Exported {}", path.display()), now),
+                    Err(e) => self.set_toast(format!("Export failed: {}", e), now),
+                }
+            }
         }
     }
 
@@ -482,6 +505,8 @@ impl SFXCraftApp {
         let tab = self.current_tab();
         let q = tab.search_query.trim().to_ascii_lowercase();
         let terms: Vec<&str> = q.split_whitespace().collect();
+        let excludes = split_comma_list(&self.exclude_words);
+        let exact_matches = split_comma_list(&self.match_exactly);
 
         let mut indices: Vec<usize> = self
             .sounds
@@ -519,45 +544,54 @@ impl SFXCraftApp {
                 if !view_ok {
                     return false;
                 }
-                if terms.is_empty() {
+                if terms.is_empty() && excludes.is_empty() && exact_matches.is_empty() {
                     return true;
                 }
-                let hay = format!(
-                    "{} {} {} {} {} {}",
-                    s.name, s.description, s.category, s.library_path, s.ucs_code, s.file_format
-                )
-                .to_ascii_lowercase();
-                terms.iter().all(|t| {
-                    if let Some(neg) = t.strip_prefix('-') {
-                        !neg.is_empty() && !hay.contains(neg)
-                    } else {
-                        hay.contains(t)
-                    }
-                })
+                // Search-in scope from the advanced search popup.
+                let hay = build_search_hay(s, self.settings.search_in);
+                let terms_ok = terms.is_empty()
+                    || terms.iter().all(|t| {
+                        if let Some(neg) = t.strip_prefix('-') {
+                            !neg.is_empty() && !hay.contains(neg)
+                        } else {
+                            hay.contains(t)
+                        }
+                    });
+                // Exclude words reject any item containing one of them.
+                let excl_ok = excludes.iter().all(|w| !hay.contains(w.as_str()));
+                // Match exactly requires whole-word presence of every phrase.
+                let match_ok = exact_matches.iter().all(|m| whole_word_contains(&hay, m));
+                terms_ok && excl_ok && match_ok
             })
             .map(|(i, _)| i)
             .collect();
 
-        indices.sort_by(|&a, &b| {
-            let sa = &self.sounds[a];
-            let sb = &self.sounds[b];
-            let ord = match self.sort_col {
-                SortColumn::Name => sa.name.to_lowercase().cmp(&sb.name.to_lowercase()),
-                SortColumn::Duration => sa
-                    .duration_secs
-                    .partial_cmp(&sb.duration_secs)
-                    .unwrap_or(std::cmp::Ordering::Equal),
-                SortColumn::Format => sa.format_label().cmp(&sb.format_label()),
-                SortColumn::Channels => sa.channels.cmp(&sb.channels),
-                SortColumn::Library => sa.library_path.cmp(&sb.library_path),
-                SortColumn::Category => sa.category.cmp(&sb.category),
-            };
-            if self.sort_asc {
-                ord
-            } else {
-                ord.reverse()
-            }
-        });
+        // Best match keeps the search order; explicit columns sort the list.
+        if self.sort_col != SortColumn::BestMatch {
+            indices.sort_by(|&a, &b| {
+                let sa = &self.sounds[a];
+                let sb = &self.sounds[b];
+                let ord = match self.sort_col {
+                    SortColumn::Name => sa.name.to_lowercase().cmp(&sb.name.to_lowercase()),
+                    SortColumn::Duration => sa
+                        .duration_secs
+                        .partial_cmp(&sb.duration_secs)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                    SortColumn::Format => sa.format_label().cmp(&sb.format_label()),
+                    SortColumn::Channels => sa.channels.cmp(&sb.channels),
+                    SortColumn::Library => sa.library_path.cmp(&sb.library_path),
+                    SortColumn::Category => sa.category.cmp(&sb.category),
+                    SortColumn::SampleRate => sa.sample_rate.cmp(&sb.sample_rate),
+                    SortColumn::BitRate => sa.bit_depth.cmp(&sb.bit_depth),
+                    SortColumn::BestMatch => std::cmp::Ordering::Equal,
+                };
+                if self.sort_asc {
+                    ord
+                } else {
+                    ord.reverse()
+                }
+            });
+        }
 
         indices
     }
@@ -649,6 +683,12 @@ impl SFXCraftApp {
             self.step_selection(1);
         }
 
+        // Ctrl+F focuses the search bar (searchBarUI.py:147-154); the Tab variant
+        // is a reference setting and is not built yet.
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::F)) {
+            ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
+        }
+
         // Keyboard shortcuts (when not typing in a text box)
         if !ctx.wants_keyboard_input() {
             let mut action_play = false;
@@ -716,7 +756,11 @@ impl SFXCraftApp {
         // 1. Top Menu Bar
         egui::TopBottomPanel::top("menu_bar")
             .exact_height(26.0)
-            .frame(Frame::none().fill(MENU_BAR_BG).inner_margin(Margin::symmetric(8.0, 3.0)))
+            .frame(
+                Frame::none()
+                    .fill(MENU_BAR_BG)
+                    .inner_margin(Margin::symmetric(8.0, 3.0)),
+            )
             .show(ctx, |ui| {
                 self.render_menu_bar(ui, now);
             });
@@ -838,16 +882,16 @@ impl SFXCraftApp {
     fn paint_view_tint(&self, ui: &Ui) {
         let tint: Option<Color32> = match &self.current_tab().view {
             ViewKind::Starred => Some(Color32::from_rgba_unmultiplied(40, 110, 72, 65)),
-            ViewKind::UserCollection(cid) => self
-                .collections
-                .iter()
-                .find(|c| c.id == *cid)
-                .map(|c| Color32::from_rgba_unmultiplied(c.color[0], c.color[1], c.color[2], 58)),
-            ViewKind::CuratedCollection(cid) => self
-                .curated
-                .iter()
-                .find(|c| c.id == cid.as_str())
-                .map(|c| Color32::from_rgba_unmultiplied(c.color_a[0], c.color_a[1], c.color_a[2], 58)),
+            ViewKind::UserCollection(cid) => {
+                self.collections.iter().find(|c| c.id == *cid).map(|c| {
+                    Color32::from_rgba_unmultiplied(c.color[0], c.color[1], c.color[2], 58)
+                })
+            }
+            ViewKind::CuratedCollection(cid) => {
+                self.curated.iter().find(|c| c.id == cid.as_str()).map(|c| {
+                    Color32::from_rgba_unmultiplied(c.color_a[0], c.color_a[1], c.color_a[2], 58)
+                })
+            }
             _ => None,
         };
         if let Some(c) = tint {
@@ -874,113 +918,192 @@ impl SFXCraftApp {
     fn render_menu_bar(&mut self, ui: &mut Ui, now: f64) {
         egui::menu::bar(ui, |ui| {
             ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
-            ui.menu_button(RichText::new("File").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
-                Self::menu_item_visuals(ui);
-                if ui.button("Add Local Folder...").clicked() {
-                    ui.close_menu();
-                    self.add_local_folder_dialog(now);
-                }
-                if ui.button("Export Selected Sound (WAV)...").clicked() {
-                    ui.close_menu();
-                    self.export_active_sound(now);
-                }
-                ui.separator();
-                if ui.button("New Collection...").clicked() {
-                    ui.close_menu();
-                    self.show_new_collection_modal = true;
-                }
-                if ui.button("Settings").clicked() {
-                    ui.close_menu();
-                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Playback), "Settings");
-                }
-            });
-            ui.menu_button(RichText::new("Edit").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
-                Self::menu_item_visuals(ui);
-                if ui.button("Toggle Star on Selected (S)").clicked() {
-                    ui.close_menu();
-                    if let Some(id) = self.selected_sound_id.clone() {
-                        if !self.starred_ids.remove(&id) {
-                            self.starred_ids.insert(id);
-                        }
-                        self.save_state();
+            ui.menu_button(
+                RichText::new("File")
+                    .size(FONT_MENU_BAR)
+                    .color(TEXT_PRIMARY),
+                |ui| {
+                    Self::menu_item_visuals(ui);
+                    if ui.button("Add Local Folder...").clicked() {
+                        ui.close_menu();
+                        self.add_local_folder_dialog(now);
                     }
-                }
-                if ui.button("Reset Pitch & Gain").clicked() {
-                    ui.close_menu();
-                    self.pitch_semitones = 0.0;
-                    self.gain_db = 0.0;
-                    self.reverse_playback = false;
-                }
-                if ui.button("Reset Trim Selection").clicked() {
-                    ui.close_menu();
-                    self.sel_start_norm = 0.0;
-                    self.sel_end_norm = 1.0;
-                }
-            });
-            ui.menu_button(RichText::new("Database").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
-                Self::menu_item_visuals(ui);
-                if ui.button("Rescan Local Folders").clicked() {
-                    ui.close_menu();
-                    self.sounds = if self.local_folders.is_empty() {
-                        build_demo_library()
-                    } else {
-                        Vec::new()
-                    };
-                    for f in &self.local_folders {
-                        if f.exists() {
-                            self.sounds.extend(scan_local_folder(f));
+                    if ui.button("Export Selected Sound (WAV)...").clicked() {
+                        ui.close_menu();
+                        self.export_active_sound(now);
+                    }
+                    ui.separator();
+                    if ui.button("New Collection...").clicked() {
+                        ui.close_menu();
+                        self.show_new_collection_modal = true;
+                    }
+                    if ui.button("Settings").clicked() {
+                        ui.close_menu();
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Playback),
+                            "Settings",
+                        );
+                    }
+                },
+            );
+            ui.menu_button(
+                RichText::new("Edit")
+                    .size(FONT_MENU_BAR)
+                    .color(TEXT_PRIMARY),
+                |ui| {
+                    Self::menu_item_visuals(ui);
+                    if ui.button("Toggle Star on Selected (S)").clicked() {
+                        ui.close_menu();
+                        if let Some(id) = self.selected_sound_id.clone() {
+                            if !self.starred_ids.remove(&id) {
+                                self.starred_ids.insert(id);
+                            }
+                            self.save_state();
                         }
                     }
-                    self.set_toast(format!("Library synced: {} sounds", self.sounds.len()), now);
-                }
-                if ui.button("Column Settings...").clicked() {
-                    ui.close_menu();
-                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Columns), "Settings");
-                }
-                if ui.button("UCS Categories...").clicked() {
-                    ui.close_menu();
-                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Ucs), "Settings");
-                }
-            });
-            ui.menu_button(RichText::new("Window").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
-                Self::menu_item_visuals(ui);
-                if ui.checkbox(&mut self.show_waveform_panel, "Show Waveform Player").clicked() {
-                    ui.close_menu();
-                }
-                if ui.button("New Tab").clicked() {
-                    ui.close_menu();
-                    self.open_new_tab(ViewKind::Home, "Home");
-                }
-            });
-            ui.menu_button(RichText::new("Help").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
-                Self::menu_item_visuals(ui);
-                ui.label(RichText::new("SFXCraft - Desktop Sound Effects Browser").strong());
-                ui.label("Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse");
-            });
+                    if ui.button("Reset Pitch & Gain").clicked() {
+                        ui.close_menu();
+                        self.pitch_semitones = 0.0;
+                        self.gain_db = 0.0;
+                        self.reverse_playback = false;
+                    }
+                    if ui.button("Reset Trim Selection").clicked() {
+                        ui.close_menu();
+                        self.sel_start_norm = 0.0;
+                        self.sel_end_norm = 1.0;
+                    }
+                },
+            );
+            ui.menu_button(
+                RichText::new("Database")
+                    .size(FONT_MENU_BAR)
+                    .color(TEXT_PRIMARY),
+                |ui| {
+                    Self::menu_item_visuals(ui);
+                    if ui.button("Rescan Local Folders").clicked() {
+                        ui.close_menu();
+                        self.sounds = if self.local_folders.is_empty() {
+                            build_demo_library()
+                        } else {
+                            Vec::new()
+                        };
+                        for f in &self.local_folders {
+                            if f.exists() {
+                                self.sounds.extend(scan_local_folder(f));
+                            }
+                        }
+                        self.set_toast(
+                            format!("Library synced: {} sounds", self.sounds.len()),
+                            now,
+                        );
+                    }
+                    if ui.button("Column Settings...").clicked() {
+                        ui.close_menu();
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Columns),
+                            "Settings",
+                        );
+                    }
+                    if ui.button("UCS Categories...").clicked() {
+                        ui.close_menu();
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Ucs),
+                            "Settings",
+                        );
+                    }
+                },
+            );
+            ui.menu_button(
+                RichText::new("Window")
+                    .size(FONT_MENU_BAR)
+                    .color(TEXT_PRIMARY),
+                |ui| {
+                    Self::menu_item_visuals(ui);
+                    if ui
+                        .checkbox(&mut self.show_waveform_panel, "Show Waveform Player")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                    }
+                    if ui.button("New Tab").clicked() {
+                        ui.close_menu();
+                        self.open_new_tab(ViewKind::Home, "Home");
+                    }
+                },
+            );
+            ui.menu_button(
+                RichText::new("Help")
+                    .size(FONT_MENU_BAR)
+                    .color(TEXT_PRIMARY),
+                |ui| {
+                    Self::menu_item_visuals(ui);
+                    ui.label(RichText::new("SFXCraft - Desktop Sound Effects Browser").strong());
+                    ui.label(
+                        "Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse",
+                    );
+                },
+            );
         });
     }
 
     fn render_search_and_tabs(&mut self, ui: &mut Ui, _now: f64) {
         ui.horizontal_centered(|ui| {
-            // High-contrast white search bar (exact Soundly signature element)
-            let search_w = 340.0;
-            Frame::none()
+            // Search bar per searchBarUI.py: white container, radius 4, height 32.
+            let bar_w = self.settings.search_bar_size.clamp(150.0, 600.0);
+            let has_filters = self.settings.search_in != SearchIn::AllColumns
+                || self.sort_col != SortColumn::BestMatch
+                || !self.exclude_words.trim().is_empty()
+                || !self.match_exactly.trim().is_empty();
+            let popup_id = Id::new("advanced_search_popup");
+            let autocomplete_id = Id::new("search_autocomplete");
+            let edit_id = Id::new("search_edit");
+            let frame_ir = Frame::none()
                 .fill(Color32::WHITE)
                 .rounding(Rounding::same(4.0))
-                .inner_margin(Margin::symmetric(8.0, 4.0))
+                .inner_margin(Margin {
+                    left: 0.0,
+                    right: 6.0,
+                    top: 0.0,
+                    bottom: 0.0,
+                })
                 .show(ui, |ui| {
-                    ui.set_width(search_w);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("🏷").color(Color32::from_rgb(55, 55, 60)).size(FONT_H2));
+                    ui.set_width(bar_w);
+                    ui.set_min_height(32.0);
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        self.render_advanced_search_button(ui, has_filters, popup_id);
+                        // 1x32 divider between the mode button and the edit.
+                        let (div_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(1.0, 32.0), Sense::hover());
+                        ui.painter()
+                            .rect_filled(div_rect, 0.0, Color32::from_rgb(230, 230, 230));
                         let mut query = self.current_tab().search_query.clone();
+                        // Per-mode placeholders per sharedStrings.py:123-127.
+                        let placeholder = match self.settings.search_mode {
+                            SearchMode::Keywords => "Search sounds using keywords...",
+                            SearchMode::Balanced => "Type keywords or describe a sound...",
+                            SearchMode::NaturalLanguage => {
+                                "Describe the sound you're looking for..."
+                            }
+                        };
+                        // Reserve the trailing widgets so the bar never grows when
+                        // the discard circle or the history arrows appear.
+                        let mut reserve = 8.0;
+                        if !query.trim().is_empty() {
+                            reserve += 14.0;
+                        }
+                        if self.search_history.len() > 1 {
+                            reserve += 30.0;
+                        }
                         let edit = egui::TextEdit::singleline(&mut query)
+                            .id(edit_id)
                             .hint_text(
-                                RichText::new("Type keywords or describe a sound...")
-                                    .color(Color32::from_rgb(130, 130, 138)),
+                                RichText::new(placeholder).color(Color32::from_rgb(153, 153, 153)),
                             )
-                            .text_color(Color32::from_rgb(24, 24, 28))
+                            // Black at 0.8 alpha on white; placeholder at 0.4.
+                            .text_color(Color32::from_rgb(51, 51, 51))
                             .frame(false)
-                            .desired_width(search_w - 64.0);
+                            .desired_width(ui.available_width() - reserve);
                         let resp = ui.add(edit);
                         if resp.changed() {
                             self.current_tab_mut().search_query = query.clone();
@@ -992,33 +1115,249 @@ impl SFXCraftApp {
                                 self.navigate_current_tab(ViewKind::AllLocal, "Search");
                             }
                         }
-                        if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        // Enter records the search in the history, newest first.
+                        if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             let trimmed = query.trim().to_string();
                             if !trimmed.is_empty() && !self.search_history.contains(&trimmed) {
                                 self.search_history.insert(0, trimmed);
                                 self.search_history.truncate(12);
                                 self.save_state();
                             }
+                            self.search_history_pos = 0;
                         }
-                        let syntax_color = if self.regex_search_mode {
-                            ACCENT_BLUE
-                        } else {
-                            Color32::from_rgb(120, 120, 128)
-                        };
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("<>").color(syntax_color).size(FONT_SMALL),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text("Toggle advanced exclusion syntax (-word)")
-                            .clicked()
+                        // Escape clears focus and closes the autocomplete popup.
+                        if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                            resp.surrender_focus();
+                            if ui.memory(|m| m.is_popup_open(autocomplete_id)) {
+                                ui.memory_mut(|m| m.close_popup());
+                            }
+                        }
+                        // Down plays the first result while the popup is closed.
+                        if resp.has_focus()
+                            && ui.input(|i| i.key_pressed(Key::ArrowDown))
+                            && !ui.memory(|m| m.is_popup_open(autocomplete_id))
                         {
-                            self.regex_search_mode = !self.regex_search_mode;
+                            if let Some(idx) = self.filtered_sounds().first() {
+                                let id = self.sounds[*idx].id.clone();
+                                self.select_sound(&id, true);
+                            }
                         }
-                    });
+                        // Discard (clear): 12x12 circle, black 0.6, hover 0.8. The x
+                        // matches the nav arrows' stroke weight.
+                        if !query.trim().is_empty() {
+                            let (r, sr) =
+                                ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::click());
+                            let bg_a = if sr.hovered() { 204 } else { 153 };
+                            ui.painter().circle_filled(
+                                r.center(),
+                                5.5,
+                                Color32::from_rgba_unmultiplied(0, 0, 0, bg_a),
+                            );
+                            let x_a = if sr.hovered() { 255 } else { 179 };
+                            let c = r.center();
+                            let x_col = Color32::from_rgba_unmultiplied(255, 255, 255, x_a);
+                            let x_stroke = Stroke::new(1.5_f32, x_col);
+                            ui.painter().line_segment(
+                                [c - Vec2::new(2.2, 2.2), c + Vec2::new(2.2, 2.2)],
+                                x_stroke,
+                            );
+                            ui.painter().line_segment(
+                                [c + Vec2::new(2.2, -2.2), c + Vec2::new(-2.2, 2.2)],
+                                x_stroke,
+                            );
+                            if sr.clicked() {
+                                self.current_tab_mut().search_query = String::new();
+                            }
+                        }
+                        // History back/forward, only when there is history to traverse.
+                        if self.search_history.len() > 1 {
+                            // spacing 4 after the discard per the container layout.
+                            ui.add_space(2.0);
+                            let (r, sr) =
+                                ui.allocate_exact_size(Vec2::new(10.0, 16.0), Sense::click());
+                            let can_back = self.search_history_pos + 1 < self.search_history.len();
+                            if sr.hovered() && can_back {
+                                ui.painter().rect_filled(
+                                    r,
+                                    Rounding::same(5.0),
+                                    Color32::from_rgba_unmultiplied(0, 0, 0, 13),
+                                );
+                            }
+                            let col = self.nav_arrow_color(can_back);
+                            Self::paint_nav_arrow(ui, r, true, col);
+                            if sr.clicked() && can_back {
+                                self.search_history_pos += 1;
+                                let q = self.search_history[self.search_history_pos].clone();
+                                self.recall_search(&q);
+                            }
+                            // The gap between the two arrows is ours (reference svg
+                            // art unrecovered): 6px total.
+                            ui.add_space(4.0);
+                            let (r, sr) =
+                                ui.allocate_exact_size(Vec2::new(10.0, 16.0), Sense::click());
+                            let can_fwd = self.search_history_pos > 0;
+                            if sr.hovered() && can_fwd {
+                                ui.painter().rect_filled(
+                                    r,
+                                    Rounding::same(5.0),
+                                    Color32::from_rgba_unmultiplied(0, 0, 0, 13),
+                                );
+                            }
+                            let col = self.nav_arrow_color(can_fwd);
+                            Self::paint_nav_arrow(ui, r, false, col);
+                            if sr.clicked() && can_fwd {
+                                self.search_history_pos -= 1;
+                                let q = self.search_history[self.search_history_pos].clone();
+                                self.recall_search(&q);
+                            }
+                        }
+                        // Autocomplete: history suggestions in a white popup below the bar
+                        // at the container width. Row height derived (combo items).
+                        let ql = query.trim().to_ascii_lowercase();
+                        let suggestions: Vec<String> = self
+                            .search_history
+                            .iter()
+                            .filter(|h| {
+                                ql.is_empty() || h.to_ascii_lowercase().starts_with(ql.as_str())
+                            })
+                            .take(8)
+                            .cloned()
+                            .collect();
+                        if resp.has_focus() && !suggestions.is_empty() {
+                            ui.memory_mut(|m| m.open_popup(autocomplete_id));
+                        } else if !resp.has_focus()
+                            && ui.memory(|m| m.is_popup_open(autocomplete_id))
+                            && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
+                        {
+                            // Pressing a suggestion moves focus out of the edit before
+                            // the row receives its click on release.
+                            ui.memory_mut(|m| m.close_popup());
+                        }
+                        // Context menu: search history and bar size per the QLineEdit menu.
+                        resp.context_menu(|ui| {
+                            Self::menu_item_visuals(ui);
+                            let hist: Vec<String> = self.search_history.clone();
+                            ui.menu_button("Search history", |ui| {
+                                Self::menu_item_visuals(ui);
+                                for h in &hist {
+                                    if ui.button(h).clicked() {
+                                        let q = h.clone();
+                                        self.recall_search(&q);
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                            ui.menu_button("Search bar size", |ui| {
+                                Self::menu_item_visuals(ui);
+                                for (label, w) in
+                                    [("Normal", 420.0), ("Large", 510.0), ("Extra large", 600.0)]
+                                {
+                                    if ui.button(label).clicked() {
+                                        self.settings.search_bar_size = w;
+                                        self.save_state();
+                                        ui.close_menu();
+                                    }
+                                }
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label("Custom");
+                                    let mut w = self.settings.search_bar_size;
+                                    let dr =
+                                        ui.add(egui::DragValue::new(&mut w).range(150.0..=600.0));
+                                    if dr.changed() {
+                                        self.settings.search_bar_size = w;
+                                        self.save_state();
+                                    }
+                                });
+                            });
+                        });
+                        suggestions
+                    })
+                    .inner
                 });
+
+            // Autocomplete popup below the bar container per searchBarUI.py:416-461:
+            // white item container, radius 4, the container's width. Drawn as an
+            // explicit Area because egui's popup builds its frame from the parent
+            // style, which would paint the dark menu ring. The memory flag stays
+            // the open state so Escape and row clicks keep working.
+            let suggestions = frame_ir.inner;
+            if !suggestions.is_empty() && ui.memory(|m| m.is_popup_open(autocomplete_id)) {
+                let bar = frame_ir.response.rect;
+                // Fill the bar's lower corner cutouts where it joins the popup.
+                ui.painter().rect_filled(
+                    Rect::from_min_max(bar.left_bottom() - Vec2::new(0.0, 4.0), bar.right_bottom()),
+                    0.0,
+                    Color32::WHITE,
+                );
+                let mut close = false;
+                let area = egui::Area::new(Id::new("search_autocomplete_area"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(bar.left_bottom())
+                    .constrain(false)
+                    .show(ui.ctx(), |ui| {
+                        let bottom_corners = Rounding {
+                            nw: 0.0,
+                            ne: 0.0,
+                            sw: 4.0,
+                            se: 4.0,
+                        };
+                        egui::Frame::none()
+                            .fill(Color32::WHITE)
+                            .rounding(bottom_corners)
+                            .show(ui, |ui| {
+                                ui.set_width(bar.width());
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                // Row height derived (combo items); the reference
+                                // row is a truncated decompile tail.
+                                for (index, s) in suggestions.iter().enumerate() {
+                                    let (r, sr) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), 24.0),
+                                        Sense::click(),
+                                    );
+                                    if sr.hovered() {
+                                        ui.painter().rect_filled(
+                                            r,
+                                            if index + 1 == suggestions.len() {
+                                                bottom_corners
+                                            } else {
+                                                Rounding::same(2.0)
+                                            },
+                                            Color32::from_rgb(235, 235, 235),
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        r.left_center() + Vec2::new(8.0, 0.0),
+                                        egui::Align2::LEFT_CENTER,
+                                        s,
+                                        FontId::proportional(FONT_BODY),
+                                        Color32::from_rgb(51, 51, 51),
+                                    );
+                                    if sr.clicked() {
+                                        self.recall_search(s);
+                                        ui.memory_mut(|m| m.surrender_focus(edit_id));
+                                        close = true;
+                                    }
+                                }
+                            });
+                    });
+                // Clicks on the bar itself keep the popup open so typing and the
+                // discard button still work; only a click elsewhere closes it.
+                let outside = ui.input(|i| {
+                    i.pointer
+                        .any_click()
+                        .then(|| i.pointer.interact_pos())
+                        .flatten()
+                });
+                if let Some(pos) = outside {
+                    if !area.response.rect.contains(pos) && !frame_ir.response.rect.contains(pos) {
+                        close = true;
+                    }
+                }
+                if close {
+                    ui.memory_mut(|m| m.close_popup());
+                }
+            }
 
             ui.add_space(6.0);
 
@@ -1043,7 +1382,11 @@ impl SFXCraftApp {
                             let lbl = ui.add(
                                 egui::Button::new(
                                     RichText::new(&title)
-                                        .color(if is_active { Color32::WHITE } else { TEXT_SECONDARY })
+                                        .color(if is_active {
+                                            Color32::WHITE
+                                        } else {
+                                            TEXT_SECONDARY
+                                        })
                                         .size(FONT_H2),
                                 )
                                 .frame(false),
@@ -1073,28 +1416,43 @@ impl SFXCraftApp {
                 }
             }
 
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY))
-                        .fill(Color32::from_rgb(42, 42, 46))
-                        .min_size(Vec2::new(26.0, 26.0)),
-                )
-                .on_hover_text("Open new tab")
-                .clicked()
-            {
+            // Open new tab: framed like a tab so it reaches the full tab height.
+            let mut open_new = false;
+            Frame::none()
+                .fill(Color32::from_rgb(40, 40, 44))
+                .rounding(Rounding::same(4.0))
+                .inner_margin(Margin::symmetric(12.0, 5.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY),
+                                )
+                                .frame(false),
+                            )
+                            .on_hover_text("Open new tab")
+                            .clicked()
+                        {
+                            open_new = true;
+                        }
+                    });
+                });
+            if open_new {
                 self.open_new_tab(ViewKind::Home, "Home");
             }
 
             // Right-aligned utility buttons
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
-                let gear_btn = egui::Button::new(
-                    RichText::new("⚙")
-                        .size(FONT_TITLE)
-                        .color(if in_settings { ACCENT_BLUE } else { TEXT_SECONDARY }),
-                )
-                .fill(Color32::from_rgb(42, 42, 46))
-                .min_size(Vec2::new(28.0, 26.0));
+                let gear_btn =
+                    egui::Button::new(RichText::new("⚙").size(FONT_TITLE).color(if in_settings {
+                        ACCENT_BLUE
+                    } else {
+                        TEXT_SECONDARY
+                    }))
+                    .fill(Color32::from_rgb(42, 42, 46))
+                    .min_size(Vec2::new(28.0, 26.0));
                 if ui.add(gear_btn).on_hover_text("Settings").clicked() {
                     if in_settings {
                         self.navigate_current_tab(ViewKind::Home, "Home");
@@ -1141,6 +1499,360 @@ impl SFXCraftApp {
         });
     }
 
+    /// Recall a past search: set the query and navigate like typing does.
+    fn recall_search(&mut self, query: &str) {
+        let q = query.to_string();
+        self.current_tab_mut().search_query = q.clone();
+        if matches!(
+            self.current_tab().view,
+            ViewKind::Home | ViewKind::Settings(_)
+        ) && !q.trim().is_empty()
+        {
+            self.navigate_current_tab(ViewKind::AllLocal, "Search");
+        }
+    }
+
+    fn nav_arrow_color(&self, enabled: bool) -> Color32 {
+        if enabled {
+            Color32::from_rgb(51, 51, 51)
+        } else {
+            Color32::from_rgb(178, 178, 178)
+        }
+    }
+
+    /// A back/forward arrow inside the cited 10x16 box. The reference icon art
+    /// is unrecovered, so the glyph shape is ours; the box is cited.
+    fn paint_nav_arrow(ui: &mut Ui, r: Rect, left: bool, col: Color32) {
+        let cy = r.center().y;
+        let x0 = r.left();
+        let tip_x = if left { x0 + 2.0 } else { x0 + 8.0 };
+        let tail_x = if left { x0 + 8.0 } else { x0 + 2.0 };
+        let stroke = Stroke::new(1.5_f32, col);
+        ui.painter()
+            .line_segment([Pos2::new(tip_x, cy), Pos2::new(tail_x, cy)], stroke);
+        ui.painter().line_segment(
+            [Pos2::new(tip_x, cy), Pos2::new(x0 + 5.0, cy - 3.5)],
+            stroke,
+        );
+        ui.painter().line_segment(
+            [Pos2::new(tip_x, cy), Pos2::new(x0 + 5.0, cy + 3.5)],
+            stroke,
+        );
+    }
+
+    /// The 44x32 mode/dots button opening the advanced search popup.
+    fn render_advanced_search_button(&mut self, ui: &mut Ui, has_filters: bool, popup_id: Id) {
+        let (r, sr) = ui.allocate_exact_size(Vec2::new(44.0, 32.0), Sense::click());
+        if sr.hovered() {
+            ui.painter()
+                .rect_filled(r, 0.0, Color32::from_rgb(235, 235, 235));
+        }
+        // hasFilters tints the icon; otherwise 0.6 black on white.
+        let tint = if has_filters {
+            ACCENT_BLUE
+        } else {
+            Color32::from_rgb(102, 102, 102)
+        };
+        // Magnifier mode icon, 18x18 box at the button's left margin 8; the svg's
+        // own ink inset puts the circle near x=10 in the reference.
+        let mc = r.left_center() + Vec2::new(15.0, 0.0);
+        ui.painter()
+            .circle_stroke(mc, 4.5, Stroke::new(1.5_f32, tint));
+        ui.painter().line_segment(
+            [mc + Vec2::new(3.5, 3.5), mc + Vec2::new(7.0, 7.0)],
+            Stroke::new(1.5_f32, tint),
+        );
+        // Dots icon, 16x16, spacing 2 after the magnifier per searchBarUI.py:88-113.
+        // Three vertical dots: the user confirmed the reference art; the svg ink
+        // itself is unrecovered.
+        let dc = r.left_center() + Vec2::new(8.0 + 18.0 + 2.0 + 8.0, 0.0);
+        for i in -1..=1 {
+            ui.painter()
+                .circle_filled(dc + Vec2::new(0.0, i as f32 * 4.0), 1.5, tint);
+        }
+        if sr.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(popup_id));
+        }
+        if ui.memory(|m| m.is_popup_open(popup_id)) {
+            self.render_advanced_search_popup(ui, popup_id, &sr);
+        }
+    }
+
+    /// One _ModeCard: height 56, margins 10, icon 20, title 14px, subtitle 11px.
+    fn render_mode_card(&mut self, ui: &mut Ui, mode: SearchMode, title: &str, subtitle: &str) {
+        let active = self.settings.search_mode == mode;
+        // Natural language is unavailable until the local model milestone lands.
+        let unavailable = mode == SearchMode::NaturalLanguage;
+        let sense = if unavailable {
+            Sense::hover()
+        } else {
+            Sense::click()
+        };
+        let (r, sr) = ui.allocate_exact_size(Vec2::new(182.0, 56.0), sense);
+        let bg = if active {
+            ACCENT_BLUE
+        } else if unavailable {
+            Color32::from_rgb(33, 33, 33) // 0.04 white over #191919
+        } else if sr.hovered() {
+            Color32::from_rgb(47, 47, 47) // 0.10 white over #191919
+        } else {
+            Color32::from_rgb(38, 38, 38) // 0.06 white over #191919
+        };
+        ui.painter().rect_filled(r, Rounding::same(5.0), bg);
+        // Card text per advancedSearchOptionsWidget.py:134-144: active is full
+        // on-accent with an 0.85 subtitle, inactive is full text with an 0.55
+        // subtitle, unavailable is 0.40/0.30.
+        let (title_col, sub_col) = if active {
+            (
+                Color32::WHITE,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 217),
+            )
+        } else if unavailable {
+            (
+                Color32::from_rgba_unmultiplied(255, 255, 255, 102),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 77),
+            )
+        } else {
+            (
+                Color32::WHITE,
+                Color32::from_rgba_unmultiplied(255, 255, 255, 140),
+            )
+        };
+        let content = r.min + Vec2::new(10.0, 10.0);
+        // Icon 20x20: speech bubble, slider, text lines; our own shapes, the
+        // reference card icons are unrecovered svg art.
+        match mode {
+            SearchMode::NaturalLanguage => {
+                let b = Rect::from_min_size(content, Vec2::new(16.0, 11.0));
+                ui.painter().rect_filled(b, Rounding::same(3.0), title_col);
+                let tail = [
+                    content + Vec2::new(4.0, 11.0),
+                    content + Vec2::new(4.0, 16.0),
+                    content + Vec2::new(9.0, 11.0),
+                ];
+                ui.painter().add(Shape::convex_polygon(
+                    tail.to_vec(),
+                    title_col,
+                    Stroke::NONE,
+                ));
+            }
+            SearchMode::Balanced => {
+                let y = content.y + 9.0;
+                ui.painter().line_segment(
+                    [content + Vec2::new(0.0, y), content + Vec2::new(20.0, y)],
+                    Stroke::new(1.5_f32, title_col),
+                );
+                ui.painter()
+                    .circle_filled(content + Vec2::new(13.0, y), 4.0, title_col);
+            }
+            SearchMode::Keywords => {
+                for (i, w) in [20.0, 13.0, 16.0].iter().enumerate() {
+                    ui.painter().line_segment(
+                        [
+                            content + Vec2::new(0.0, 4.0 + i as f32 * 6.0),
+                            content + Vec2::new(*w, 4.0 + i as f32 * 6.0),
+                        ],
+                        Stroke::new(1.5_f32, title_col),
+                    );
+                }
+            }
+        }
+        ui.painter().text(
+            content + Vec2::new(34.0, 0.0),
+            egui::Align2::LEFT_TOP,
+            title,
+            FontId::proportional(FONT_H2),
+            title_col,
+        );
+        ui.painter().text(
+            content + Vec2::new(34.0, 24.0),
+            egui::Align2::LEFT_TOP,
+            subtitle,
+            FontId::proportional(11.0), // 11px per the card contract
+            sub_col,
+        );
+        if sr.clicked() && !unavailable {
+            self.settings.search_mode = mode;
+            self.save_state();
+        }
+    }
+
+    /// The 580px advanced search options popup below the mode button.
+    fn render_advanced_search_popup(&mut self, ui: &mut Ui, popup_id: Id, anchor: &egui::Response) {
+        egui::popup_below_widget(
+            ui,
+            popup_id,
+            anchor,
+            egui::PopupCloseBehavior::CloseOnClickOutside,
+            |ui| {
+                Self::menu_item_visuals(ui);
+                ui.set_width(580.0); // fixed width per advancedSearchOptionsWidget.py
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+                    ui.label(
+                        RichText::new("Search mode")
+                            .size(FONT_BODY)
+                            .color(TEXT_PRIMARY),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        // Subtitles are our own copy; the reference strings are unrecovered.
+                        self.render_mode_card(
+                            ui,
+                            SearchMode::NaturalLanguage,
+                            "Natural Language",
+                            "Describe it in plain words",
+                        );
+                        self.render_mode_card(
+                            ui,
+                            SearchMode::Balanced,
+                            "Balanced",
+                            "Keywords and description",
+                        );
+                        self.render_mode_card(
+                            ui,
+                            SearchMode::Keywords,
+                            "Keywords",
+                            "Match keywords only",
+                        );
+                    });
+                    // Attention-tinted status pill while natural language is unavailable.
+                    let pill_w = ui.available_width();
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(pill_w, 48.0), Sense::hover());
+                    // ATTENTION at 0.12 over #191919.
+                    ui.painter()
+                        .rect_filled(r, Rounding::same(6.0), Color32::from_rgb(53, 37, 37));
+                    ui.painter().circle_filled(
+                        r.left_center() + Vec2::new(12.0, 0.0),
+                        3.0,
+                        ATTENTION,
+                    );
+                    ui.painter().text(
+                        r.left_center() + Vec2::new(28.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        "Natural language search needs the model from the find-similar milestone",
+                        FontId::proportional(13.0), // 13px per the pill contract
+                        TEXT_PRIMARY,
+                    );
+                    // shortcut: both toggles are stored but inert; local ranking and
+                    // synonym engines do not exist yet, apply them when they land.
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        ui.checkbox(&mut self.settings.smart_sort, "Smart Sort")
+                            .on_hover_text("Relevance ranking, inert locally for now");
+                        ui.checkbox(&mut self.settings.thesaurus, "Thesaurus")
+                            .on_hover_text("Synonym expansion, inert locally for now");
+                    });
+                    let grid = egui::Grid::new("advanced_search_grid")
+                        .num_columns(3)
+                        .spacing(Vec2::new(8.0, 6.0));
+                    grid.show(ui, |ui| {
+                        ui.set_min_width(100.0); // label column width per the popup rows
+                        ui.label(
+                            RichText::new("Search in")
+                                .size(FONT_BODY)
+                                .color(TEXT_PRIMARY),
+                        );
+                        let scope = self.settings.search_in;
+                        egui::ComboBox::from_id_salt("search_in_scope")
+                            .selected_text(scope.label())
+                            .show_ui(ui, |ui| {
+                                for v in SearchIn::ALL {
+                                    ui.selectable_value(&mut self.settings.search_in, v, v.label());
+                                }
+                            });
+                        ui.end_row();
+                        ui.label(RichText::new("Sort by").size(FONT_BODY).color(TEXT_PRIMARY));
+                        egui::ComboBox::from_id_salt("sort_by_col")
+                            .selected_text(self.sort_col.label())
+                            .show_ui(ui, |ui| {
+                                for v in SortColumn::ALL {
+                                    ui.selectable_value(&mut self.sort_col, v, v.label());
+                                }
+                            });
+                        // A-Z / Z-A order combobox, 64 wide.
+                        ui.allocate_ui(Vec2::new(64.0, 20.0), |ui| {
+                            let order_label = if self.sort_asc { "A-Z" } else { "Z-A" };
+                            egui::ComboBox::from_id_salt("sort_order")
+                                .selected_text(order_label)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.sort_asc, true, "A-Z");
+                                    ui.selectable_value(&mut self.sort_asc, false, "Z-A");
+                                });
+                        });
+                        ui.end_row();
+                        ui.label(
+                            RichText::new("Exclude words")
+                                .size(FONT_BODY)
+                                .color(TEXT_PRIMARY),
+                        );
+                        let mut excl = self.exclude_words.clone();
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut excl)
+                                .hint_text("Comma separated")
+                                .desired_width(f32::INFINITY),
+                        );
+                        if r.changed() {
+                            self.exclude_words = excl;
+                        }
+                        ui.end_row();
+                        ui.label(
+                            RichText::new("Match exactly")
+                                .size(FONT_BODY)
+                                .color(TEXT_PRIMARY),
+                        );
+                        let mut exact = self.match_exactly.clone();
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut exact)
+                                .hint_text("Comma separated")
+                                .desired_width(f32::INFINITY),
+                        );
+                        if r.changed() {
+                            self.match_exactly = exact;
+                        }
+                        ui.end_row();
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Search: v3SmallPrimary.
+                        if ui
+                            .add_sized(
+                                Vec2::new(100.0, 26.0),
+                                egui::Button::new(
+                                    RichText::new("Search")
+                                        .size(FONT_BODY)
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(ACCENT_BLUE),
+                            )
+                            .clicked()
+                        {
+                            ui.memory_mut(|m| m.close_popup());
+                        }
+                        // Reset: v3Small.
+                        if ui
+                            .add_sized(
+                                Vec2::new(100.0, 26.0),
+                                egui::Button::new(
+                                    RichText::new("Reset").size(FONT_BODY).color(Color32::WHITE),
+                                )
+                                .fill(Color32::from_rgb(62, 62, 62)), // 0.16 white over #191919
+                            )
+                            .clicked()
+                        {
+                            self.settings.search_in = SearchIn::AllColumns;
+                            self.sort_col = SortColumn::BestMatch;
+                            self.sort_asc = true;
+                            self.exclude_words.clear();
+                            self.match_exactly.clear();
+                            self.settings.smart_sort = false;
+                            self.settings.thesaurus = true;
+                        }
+                    });
+                });
+            },
+        );
+    }
+
     fn render_main_sidebar(&mut self, ui: &mut Ui, now: f64) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             // Top Home link
@@ -1161,8 +1873,10 @@ impl SFXCraftApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY))
-                                .frame(false),
+                            egui::Button::new(
+                                RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY),
+                            )
+                            .frame(false),
                         )
                         .on_hover_text("Add local sound folder")
                         .clicked()
@@ -1188,9 +1902,11 @@ impl SFXCraftApp {
                     let arrow = if expanded { "v" } else { ">" };
                     if ui
                         .add(
-                            egui::Button::new(RichText::new(arrow).size(FONT_SMALL).color(TEXT_MUTED))
-                                .frame(false)
-                                .min_size(Vec2::new(14.0, 20.0)),
+                            egui::Button::new(
+                                RichText::new(arrow).size(FONT_SMALL).color(TEXT_MUTED),
+                            )
+                            .frame(false)
+                            .min_size(Vec2::new(14.0, 20.0)),
                         )
                         .clicked()
                     {
@@ -1243,8 +1959,10 @@ impl SFXCraftApp {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY))
-                                .frame(false),
+                            egui::Button::new(
+                                RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY),
+                            )
+                            .frame(false),
                         )
                         .on_hover_text("Create new collection")
                         .clicked()
@@ -1269,7 +1987,12 @@ impl SFXCraftApp {
                 current_view,
                 ViewKind::CuratedCollectionsGrid | ViewKind::CuratedCollection(_)
             );
-            if sidebar_row(ui, "Curated Collections", is_curated, Some(Color32::from_rgb(76, 152, 184))) {
+            if sidebar_row(
+                ui,
+                "Curated Collections",
+                is_curated,
+                Some(Color32::from_rgb(76, 152, 184)),
+            ) {
                 self.navigate_current_tab(ViewKind::CuratedCollectionsGrid, "Curated Collections");
             }
 
@@ -1336,7 +2059,12 @@ impl SFXCraftApp {
             ViewKind::Settings(s) => s,
             _ => SettingsSection::Playback,
         };
-        ui.label(RichText::new("GENERAL").size(FONT_SMALL).color(TEXT_MUTED).strong());
+        ui.label(
+            RichText::new("GENERAL")
+                .size(FONT_SMALL)
+                .color(TEXT_MUTED)
+                .strong(),
+        );
         for (sec, label) in [
             (SettingsSection::AudioDevice, "Audio Device"),
             (SettingsSection::Playback, "Playback"),
@@ -1349,7 +2077,12 @@ impl SFXCraftApp {
             }
         }
         ui.add_space(12.0);
-        ui.label(RichText::new("DATABASE").size(FONT_SMALL).color(TEXT_MUTED).strong());
+        ui.label(
+            RichText::new("DATABASE")
+                .size(FONT_SMALL)
+                .color(TEXT_MUTED)
+                .strong(),
+        );
         for (sec, label) in [
             (SettingsSection::LocalDatabase, "Local Database"),
             (SettingsSection::Columns, "Columns"),
@@ -1363,7 +2096,11 @@ impl SFXCraftApp {
 
     fn render_home_view(&mut self, ui: &mut Ui, now: f64) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.label(RichText::new("Collections").size(FONT_TITLE).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new("Collections")
+                    .size(FONT_TITLE)
+                    .color(TEXT_SECONDARY),
+            );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
@@ -1373,24 +2110,44 @@ impl SFXCraftApp {
                 if home_card(ui, "My Collections", "globe", Color32::from_rgb(76, 76, 80)) {
                     self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
                 }
-                if home_card(ui, "Curated Collections", "wave_circle", Color32::from_rgb(56, 94, 108)) {
-                    self.navigate_current_tab(ViewKind::CuratedCollectionsGrid, "Curated Collections");
+                if home_card(
+                    ui,
+                    "Curated Collections",
+                    "wave_circle",
+                    Color32::from_rgb(56, 94, 108),
+                ) {
+                    self.navigate_current_tab(
+                        ViewKind::CuratedCollectionsGrid,
+                        "Curated Collections",
+                    );
                 }
             });
 
             ui.add_space(28.0);
-            ui.label(RichText::new("Libraries").size(FONT_TITLE).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new("Libraries")
+                    .size(FONT_TITLE)
+                    .color(TEXT_SECONDARY),
+            );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
                 if home_card(ui, "Local", "drive", Color32::from_rgb(76, 76, 80)) {
                     self.navigate_current_tab(ViewKind::AllLocal, "Local");
                 }
-                if home_card(ui, "Add Folder", "folder_plus", Color32::from_rgb(66, 76, 88)) {
+                if home_card(
+                    ui,
+                    "Add Folder",
+                    "folder_plus",
+                    Color32::from_rgb(66, 76, 88),
+                ) {
                     self.add_local_folder_dialog(now);
                 }
                 if home_card(ui, "Settings", "sliders", Color32::from_rgb(70, 70, 76)) {
-                    self.navigate_current_tab(ViewKind::Settings(SettingsSection::Playback), "Settings");
+                    self.navigate_current_tab(
+                        ViewKind::Settings(SettingsSection::Playback),
+                        "Settings",
+                    );
                 }
             });
         });
@@ -1407,7 +2164,11 @@ impl SFXCraftApp {
             {
                 self.navigate_current_tab(ViewKind::Home, "Home");
             }
-            ui.label(RichText::new("/  Curated Collections").color(TEXT_PRIMARY).size(FONT_H2));
+            ui.label(
+                RichText::new("/  Curated Collections")
+                    .color(TEXT_PRIMARY)
+                    .size(FONT_H2),
+            );
         });
         ui.add_space(12.0);
         let curated = self.curated.clone();
@@ -1437,7 +2198,11 @@ impl SFXCraftApp {
             {
                 self.navigate_current_tab(ViewKind::Home, "Home");
             }
-            ui.label(RichText::new("/  My Collections").color(TEXT_PRIMARY).size(FONT_H2));
+            ui.label(
+                RichText::new("/  My Collections")
+                    .color(TEXT_PRIMARY)
+                    .size(FONT_H2),
+            );
         });
         ui.add_space(12.0);
         let cols = self.collections.clone();
@@ -1457,7 +2222,12 @@ impl SFXCraftApp {
                         );
                     }
                 }
-                if home_card(ui, "+ New Collection", "folder_plus", Color32::from_rgb(56, 56, 62)) {
+                if home_card(
+                    ui,
+                    "+ New Collection",
+                    "folder_plus",
+                    Color32::from_rgb(56, 56, 62),
+                ) {
                     self.show_new_collection_modal = true;
                 }
             });
@@ -1544,37 +2314,77 @@ impl SFXCraftApp {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.add_space(22.0); // star column
                     if cols.name
-                        && header_btn(ui, "NAME", 210.0, self.sort_col == SortColumn::Name, self.sort_asc)
+                        && header_btn(
+                            ui,
+                            "NAME",
+                            210.0,
+                            self.sort_col == SortColumn::Name,
+                            self.sort_asc,
+                        )
                     {
                         self.toggle_sort(SortColumn::Name);
                     }
                     if cols.duration
-                        && header_btn(ui, "⏱", 52.0, self.sort_col == SortColumn::Duration, self.sort_asc)
+                        && header_btn(
+                            ui,
+                            "⏱",
+                            52.0,
+                            self.sort_col == SortColumn::Duration,
+                            self.sort_asc,
+                        )
                     {
                         self.toggle_sort(SortColumn::Duration);
                     }
                     if cols.format
-                        && header_btn(ui, "FMT", 58.0, self.sort_col == SortColumn::Format, self.sort_asc)
+                        && header_btn(
+                            ui,
+                            "FMT",
+                            58.0,
+                            self.sort_col == SortColumn::Format,
+                            self.sort_asc,
+                        )
                     {
                         self.toggle_sort(SortColumn::Format);
                     }
                     if cols.channels
-                        && header_btn(ui, "CH", 36.0, self.sort_col == SortColumn::Channels, self.sort_asc)
+                        && header_btn(
+                            ui,
+                            "CH",
+                            36.0,
+                            self.sort_col == SortColumn::Channels,
+                            self.sort_asc,
+                        )
                     {
                         self.toggle_sort(SortColumn::Channels);
                     }
                     if cols.library
-                        && header_btn(ui, "LIBRARY", 230.0, self.sort_col == SortColumn::Library, self.sort_asc)
+                        && header_btn(
+                            ui,
+                            "LIBRARY",
+                            230.0,
+                            self.sort_col == SortColumn::Library,
+                            self.sort_asc,
+                        )
                     {
                         self.toggle_sort(SortColumn::Library);
                     }
                     if cols.description {
                         left_cell(ui, 220.0, |ui| {
-                            ui.label(RichText::new("DESCRIPTION").size(FONT_SMALL).color(TEXT_MUTED));
+                            ui.label(
+                                RichText::new("DESCRIPTION")
+                                    .size(FONT_SMALL)
+                                    .color(TEXT_MUTED),
+                            );
                         });
                     }
                     if cols.category
-                        && header_btn(ui, "CATEGORY", 96.0, self.sort_col == SortColumn::Category, self.sort_asc)
+                        && header_btn(
+                            ui,
+                            "CATEGORY",
+                            96.0,
+                            self.sort_col == SortColumn::Category,
+                            self.sort_asc,
+                        )
                     {
                         self.toggle_sort(SortColumn::Category);
                     }
@@ -1594,151 +2404,156 @@ impl SFXCraftApp {
 
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for idx in filtered {
-                    let s = &self.sounds[idx];
-                    let is_selected = self.selected_sound_id.as_deref() == Some(s.id.as_str());
-                    let is_starred = self.starred_ids.contains(&s.id);
+            .show_rows(
+                ui,
+                ui.spacing().interact_size.y.max(18.0) + 10.0,
+                filtered.len(),
+                |ui, rows| {
+                    for &idx in &filtered[rows] {
+                        let s = &self.sounds[idx];
+                        let is_selected = self.selected_sound_id.as_deref() == Some(s.id.as_str());
+                        let is_starred = self.starred_ids.contains(&s.id);
 
-                    let row_bg = if is_selected {
-                        Color32::from_rgba_unmultiplied(10, 132, 255, 58)
-                    } else {
-                        Color32::TRANSPARENT
-                    };
+                        let row_bg = if is_selected {
+                            Color32::from_rgba_unmultiplied(10, 132, 255, 58)
+                        } else {
+                            Color32::TRANSPARENT
+                        };
 
-                    let row_resp = Frame::none()
-                        .fill(row_bg)
-                        .rounding(Rounding::same(4.0))
-                        .inner_margin(Margin::symmetric(8.0, 5.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                let star_txt = if is_starred { "★" } else { "☆" };
-                                let star_col = if is_starred {
-                                    Color32::from_rgb(245, 210, 80)
-                                } else {
-                                    TEXT_MUTED
-                                };
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(star_txt)
-                                                .color(star_col)
-                                                .size(FONT_H2),
+                        let row_resp = Frame::none()
+                            .fill(row_bg)
+                            .rounding(Rounding::same(4.0))
+                            .inner_margin(Margin::symmetric(8.0, 5.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    let star_txt = if is_starred { "★" } else { "☆" };
+                                    let star_col = if is_starred {
+                                        Color32::from_rgb(245, 210, 80)
+                                    } else {
+                                        TEXT_MUTED
+                                    };
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(star_txt)
+                                                    .color(star_col)
+                                                    .size(FONT_H2),
+                                            )
+                                            .frame(false)
+                                            .min_size(Vec2::new(18.0, 18.0)),
                                         )
-                                        .frame(false)
-                                        .min_size(Vec2::new(18.0, 18.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    toggle_star_id = Some(s.id.clone());
-                                }
+                                        .clicked()
+                                    {
+                                        toggle_star_id = Some(s.id.clone());
+                                    }
 
-                                if cols.name {
-                                    left_cell(ui, 210.0, |ui| {
-                                        let badge = if s.is_local_disk { "●" } else { "○" };
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(format!("{}  {}", badge, s.name))
-                                                    .size(FONT_H2)
-                                                    .color(if is_selected {
-                                                        Color32::WHITE
-                                                    } else {
-                                                        TEXT_PRIMARY
-                                                    }),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                }
-                                if cols.duration {
-                                    left_cell(ui, 52.0, |ui| {
-                                        ui.label(
-                                            RichText::new(s.duration_label())
-                                                .size(FONT_BODY)
-                                                .color(TEXT_SECONDARY),
-                                        );
-                                    });
-                                }
-                                if cols.format {
-                                    left_cell(ui, 58.0, |ui| {
-                                        ui.label(
-                                            RichText::new(s.format_label())
-                                                .size(FONT_BODY)
-                                                .color(TEXT_SECONDARY),
-                                        );
-                                    });
-                                }
-                                if cols.channels {
-                                    left_cell(ui, 36.0, |ui| {
-                                        ui.label(
-                                            RichText::new(s.channels.to_string())
-                                                .size(FONT_BODY)
-                                                .color(TEXT_SECONDARY),
-                                        );
-                                    });
-                                }
-                                if cols.library {
-                                    left_cell(ui, 230.0, |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&s.library_path)
+                                    if cols.name {
+                                        left_cell(ui, 210.0, |ui| {
+                                            let badge = if s.is_local_disk { "●" } else { "○" };
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(format!("{}  {}", badge, s.name))
+                                                        .size(FONT_H2)
+                                                        .color(if is_selected {
+                                                            Color32::WHITE
+                                                        } else {
+                                                            TEXT_PRIMARY
+                                                        }),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                    }
+                                    if cols.duration {
+                                        left_cell(ui, 52.0, |ui| {
+                                            ui.label(
+                                                RichText::new(s.duration_label())
                                                     .size(FONT_BODY)
                                                     .color(TEXT_SECONDARY),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                }
-                                if cols.description {
-                                    left_cell(ui, 220.0, |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&s.description)
+                                            );
+                                        });
+                                    }
+                                    if cols.format {
+                                        left_cell(ui, 58.0, |ui| {
+                                            ui.label(
+                                                RichText::new(s.format_label())
+                                                    .size(FONT_BODY)
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                        });
+                                    }
+                                    if cols.channels {
+                                        left_cell(ui, 36.0, |ui| {
+                                            ui.label(
+                                                RichText::new(s.channels.to_string())
+                                                    .size(FONT_BODY)
+                                                    .color(TEXT_SECONDARY),
+                                            );
+                                        });
+                                    }
+                                    if cols.library {
+                                        left_cell(ui, 230.0, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&s.library_path)
+                                                        .size(FONT_BODY)
+                                                        .color(TEXT_SECONDARY),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                    }
+                                    if cols.description {
+                                        left_cell(ui, 220.0, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&s.description)
+                                                        .size(FONT_SMALL)
+                                                        .color(TEXT_MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                    }
+                                    if cols.category {
+                                        left_cell(ui, 96.0, |ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&s.category)
+                                                        .size(FONT_BODY)
+                                                        .color(TEXT_SECONDARY),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                    }
+                                    if cols.ucs_category {
+                                        left_cell(ui, 74.0, |ui| {
+                                            ui.label(
+                                                RichText::new(&s.ucs_code)
                                                     .size(FONT_SMALL)
-                                                    .color(TEXT_MUTED),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                }
-                                if cols.category {
-                                    left_cell(ui, 96.0, |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&s.category)
-                                                    .size(FONT_BODY)
-                                                    .color(TEXT_SECONDARY),
-                                            )
-                                            .truncate(),
-                                        );
-                                    });
-                                }
-                                if cols.ucs_category {
-                                    left_cell(ui, 74.0, |ui| {
-                                        ui.label(
-                                            RichText::new(&s.ucs_code)
-                                                .size(FONT_SMALL)
-                                                .color(ACCENT_BLUE),
-                                        );
-                                    });
-                                }
+                                                    .color(ACCENT_BLUE),
+                                            );
+                                        });
+                                    }
+                                });
                             });
-                        });
 
-                    let interact = row_resp.response.interact(Sense::click());
-                    if interact.clicked() {
-                        clicked_sound = Some(s.id.clone());
+                        let interact = row_resp.response.interact(Sense::click());
+                        if interact.clicked() {
+                            clicked_sound = Some(s.id.clone());
+                        }
+                        if interact.hovered() && !is_selected {
+                            ui.painter().rect_filled(
+                                row_resp.response.rect,
+                                4.0,
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 10),
+                            );
+                        }
                     }
-                    if interact.hovered() && !is_selected {
-                        ui.painter().rect_filled(
-                            row_resp.response.rect,
-                            4.0,
-                            Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                        );
-                    }
-                }
-            });
+                },
+            );
 
         if let Some(id) = toggle_star_id {
             if !self.starred_ids.remove(&id) {
@@ -1770,7 +2585,12 @@ impl SFXCraftApp {
 
         // Top metadata row
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&item.name).size(FONT_H2).color(Color32::WHITE).strong());
+            ui.label(
+                RichText::new(&item.name)
+                    .size(FONT_H2)
+                    .color(Color32::WHITE)
+                    .strong(),
+            );
             ui.label(
                 RichText::new(format!(
                     "•  {} Hz / {}-bit / {} ch  •  UCS: {}",
@@ -1807,7 +2627,11 @@ impl SFXCraftApp {
 
         // Background
         painter.rect_filled(rect, 4.0, Color32::from_rgb(15, 16, 19));
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)));
+        painter.rect_stroke(
+            rect,
+            4.0,
+            Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)),
+        );
 
         // Spectrogram overlay (behind waveform)
         if self.settings.show_spectrogram {
@@ -1842,7 +2666,10 @@ impl SFXCraftApp {
         // Center zero-line
         let mid_y = rect.center().y;
         painter.line_segment(
-            [Pos2::new(rect.left(), mid_y), Pos2::new(rect.right(), mid_y)],
+            [
+                Pos2::new(rect.left(), mid_y),
+                Pos2::new(rect.right(), mid_y),
+            ],
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
         );
 
@@ -1884,8 +2711,13 @@ impl SFXCraftApp {
         if self.sel_start_norm > 0.001 || self.sel_end_norm < 0.999 {
             let sx0 = rect.left() + self.sel_start_norm * rect.width();
             let sx1 = rect.left() + self.sel_end_norm * rect.width();
-            let sel_rect = Rect::from_min_max(Pos2::new(sx0, rect.top()), Pos2::new(sx1, rect.bottom()));
-            painter.rect_filled(sel_rect, 0.0, Color32::from_rgba_unmultiplied(10, 132, 255, 36));
+            let sel_rect =
+                Rect::from_min_max(Pos2::new(sx0, rect.top()), Pos2::new(sx1, rect.bottom()));
+            painter.rect_filled(
+                sel_rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(10, 132, 255, 36),
+            );
             painter.line_segment(
                 [Pos2::new(sx0, rect.top()), Pos2::new(sx0, rect.bottom())],
                 Stroke::new(2.0_f32, ACCENT_BLUE),
@@ -1915,7 +2747,9 @@ impl SFXCraftApp {
                 self.sel_end_norm = (norm + 0.01).min(1.0);
             }
         } else if response.dragged() {
-            if let (Some(anchor), Some(pos)) = (self.drag_anchor_norm, response.interact_pointer_pos()) {
+            if let (Some(anchor), Some(pos)) =
+                (self.drag_anchor_norm, response.interact_pointer_pos())
+            {
                 let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
                 let mut a = anchor.min(norm);
                 let mut b = anchor.max(norm);
@@ -1947,7 +2781,11 @@ impl SFXCraftApp {
 
         // Audio Player Toolbar Below Waveform (matching MECHANICS.md)
         ui.horizontal(|ui| {
-            let play_lbl = if self.audio.is_playing { "⏸ Pause" } else { "▶ Play" };
+            let play_lbl = if self.audio.is_playing {
+                "⏸ Pause"
+            } else {
+                "▶ Play"
+            };
             if ui
                 .add(
                     egui::Button::new(RichText::new(play_lbl).color(Color32::WHITE).size(FONT_H2))
@@ -2008,7 +2846,11 @@ impl SFXCraftApp {
             ui.separator();
 
             // Pitch slider (-24 to +24 semitones)
-            ui.label(RichText::new("Pitch").size(FONT_SMALL).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new("Pitch")
+                    .size(FONT_SMALL)
+                    .color(TEXT_SECONDARY),
+            );
             let pitch_suffix = match self.settings.pitch_slider_mode {
                 PitchSliderMode::Semitones => " st",
                 PitchSliderMode::Percent => " st",
@@ -2043,12 +2885,18 @@ impl SFXCraftApp {
                     let active = self.channel_mode == mode;
                     if ui
                         .add(
-                            egui::Button::new(
-                                RichText::new(mode.label())
-                                    .size(FONT_SMALL)
-                                    .color(if active { Color32::WHITE } else { TEXT_SECONDARY }),
-                            )
-                            .fill(if active { ACCENT_BLUE } else { Color32::from_rgb(42, 42, 46) })
+                            egui::Button::new(RichText::new(mode.label()).size(FONT_SMALL).color(
+                                if active {
+                                    Color32::WHITE
+                                } else {
+                                    TEXT_SECONDARY
+                                },
+                            ))
+                            .fill(if active {
+                                ACCENT_BLUE
+                            } else {
+                                Color32::from_rgb(42, 42, 46)
+                            })
                             .min_size(Vec2::new(30.0, 24.0)),
                         )
                         .clicked()
@@ -2076,7 +2924,9 @@ impl SFXCraftApp {
                 }
 
                 ui.menu_button(
-                    RichText::new("+ Collection").size(FONT_BODY).color(TEXT_PRIMARY),
+                    RichText::new("+ Collection")
+                        .size(FONT_BODY)
+                        .color(TEXT_PRIMARY),
                     |ui| {
                         Self::menu_item_visuals(ui);
                         let mut changed = false;
@@ -2448,8 +3298,11 @@ fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, dot: Option<Color32>) -
     if selected {
         ui.painter().rect_filled(rect, 4.0, BG_PILL_ACTIVE);
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
+        ui.painter().rect_filled(
+            rect,
+            4.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+        );
     }
     let mut x = rect.left() + 8.0;
     if let Some(c) = dot {
@@ -2462,7 +3315,11 @@ fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, dot: Option<Color32>) -
         egui::Align2::LEFT_CENTER,
         label,
         FontId::proportional(12.5),
-        if selected { Color32::WHITE } else { TEXT_PRIMARY },
+        if selected {
+            Color32::WHITE
+        } else {
+            TEXT_PRIMARY
+        },
     );
     resp.clicked()
 }
@@ -2481,7 +3338,11 @@ fn left_cell(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui)) {
 
 fn header_btn(ui: &mut Ui, text: &str, width: f32, active: bool, asc: bool) -> bool {
     let arrow = if active {
-        if asc { " ^" } else { " v" }
+        if asc {
+            " ^"
+        } else {
+            " v"
+        }
     } else {
         ""
     };
@@ -2490,11 +3351,11 @@ fn header_btn(ui: &mut Ui, text: &str, width: f32, active: bool, asc: bool) -> b
     left_cell(ui, width, |ui| {
         if ui
             .add(
-                egui::Button::new(
-                    RichText::new(label)
-                        .size(FONT_SMALL)
-                        .color(if active { Color32::WHITE } else { TEXT_MUTED }),
-                )
+                egui::Button::new(RichText::new(label).size(FONT_SMALL).color(if active {
+                    Color32::WHITE
+                } else {
+                    TEXT_MUTED
+                }))
                 .frame(false),
             )
             .clicked()
@@ -2508,7 +3369,11 @@ fn header_btn(ui: &mut Ui, text: &str, width: f32, active: bool, asc: bool) -> b
 fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool {
     let size = Vec2::new(168.0, 196.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if resp.hovered() { BG_CARD_HOVER } else { BG_CARD };
+    let bg = if resp.hovered() {
+        BG_CARD_HOVER
+    } else {
+        BG_CARD
+    };
     let p = ui.painter();
     p.rect_filled(rect, 8.0, bg);
 
@@ -2527,62 +3392,113 @@ fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool
             for i in 0..10 {
                 let ang = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
                 let r = if i % 2 == 0 { 26.0 } else { 11.0 };
-                pts.push(Pos2::new(center.x + r * ang.cos(), center.y + r * ang.sin()));
+                pts.push(Pos2::new(
+                    center.x + r * ang.cos(),
+                    center.y + r * ang.sin(),
+                ));
             }
             p.add(Shape::closed_line(pts, stroke));
         }
         "globe" => {
             p.circle_stroke(center, 24.0, stroke);
             p.line_segment(
-                [Pos2::new(center.x - 22.0, center.y - 6.0), Pos2::new(center.x + 22.0, center.y - 6.0)],
+                [
+                    Pos2::new(center.x - 22.0, center.y - 6.0),
+                    Pos2::new(center.x + 22.0, center.y - 6.0),
+                ],
                 stroke,
             );
             p.line_segment(
-                [Pos2::new(center.x - 22.0, center.y + 8.0), Pos2::new(center.x + 22.0, center.y + 8.0)],
+                [
+                    Pos2::new(center.x - 22.0, center.y + 8.0),
+                    Pos2::new(center.x + 22.0, center.y + 8.0),
+                ],
                 stroke,
             );
         }
         "wave_circle" => {
             p.circle_stroke(center, 24.0, stroke);
-            for (dx, h) in [(-12.0, 6.0), (-6.0, 14.0), (0.0, 18.0), (6.0, 12.0), (12.0, 6.0)] {
+            for (dx, h) in [
+                (-12.0, 6.0),
+                (-6.0, 14.0),
+                (0.0, 18.0),
+                (6.0, 12.0),
+                (12.0, 6.0),
+            ] {
                 p.line_segment(
-                    [Pos2::new(center.x + dx, center.y - h), Pos2::new(center.x + dx, center.y + h)],
+                    [
+                        Pos2::new(center.x + dx, center.y - h),
+                        Pos2::new(center.x + dx, center.y + h),
+                    ],
                     stroke,
                 );
             }
         }
         "drive" => {
-            let box_r = Rect::from_center_size(Pos2::new(center.x, center.y + 6.0), Vec2::new(44.0, 24.0));
+            let box_r =
+                Rect::from_center_size(Pos2::new(center.x, center.y + 6.0), Vec2::new(44.0, 24.0));
             p.rect_stroke(box_r, 4.0, stroke);
             p.line_segment(
-                [Pos2::new(center.x - 16.0, center.y - 16.0), Pos2::new(center.x + 16.0, center.y - 16.0)],
+                [
+                    Pos2::new(center.x - 16.0, center.y - 16.0),
+                    Pos2::new(center.x + 16.0, center.y - 16.0),
+                ],
                 stroke,
             );
             p.line_segment(
-                [Pos2::new(center.x - 22.0, center.y - 4.0), Pos2::new(center.x - 16.0, center.y - 16.0)],
+                [
+                    Pos2::new(center.x - 22.0, center.y - 4.0),
+                    Pos2::new(center.x - 16.0, center.y - 16.0),
+                ],
                 stroke,
             );
             p.line_segment(
-                [Pos2::new(center.x + 22.0, center.y - 4.0), Pos2::new(center.x + 16.0, center.y - 16.0)],
+                [
+                    Pos2::new(center.x + 22.0, center.y - 4.0),
+                    Pos2::new(center.x + 16.0, center.y - 16.0),
+                ],
                 stroke,
             );
         }
         "folder_plus" => {
             let box_r = Rect::from_center_size(center, Vec2::new(42.0, 30.0));
             p.rect_stroke(box_r, 4.0, stroke);
-            p.line_segment([Pos2::new(center.x - 8.0, center.y), Pos2::new(center.x + 8.0, center.y)], stroke);
-            p.line_segment([Pos2::new(center.x, center.y - 8.0), Pos2::new(center.x, center.y + 8.0)], stroke);
+            p.line_segment(
+                [
+                    Pos2::new(center.x - 8.0, center.y),
+                    Pos2::new(center.x + 8.0, center.y),
+                ],
+                stroke,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(center.x, center.y - 8.0),
+                    Pos2::new(center.x, center.y + 8.0),
+                ],
+                stroke,
+            );
         }
         _ => {
             for dy in [-12.0, 0.0, 12.0] {
                 p.line_segment(
-                    [Pos2::new(center.x - 18.0, center.y + dy), Pos2::new(center.x + 18.0, center.y + dy)],
+                    [
+                        Pos2::new(center.x - 18.0, center.y + dy),
+                        Pos2::new(center.x + 18.0, center.y + dy),
+                    ],
                     stroke,
                 );
             }
-            p.circle_filled(Pos2::new(center.x - 6.0, center.y - 12.0), 4.0, Color32::WHITE);
+            p.circle_filled(
+                Pos2::new(center.x - 6.0, center.y - 12.0),
+                4.0,
+                Color32::WHITE,
+            );
             p.circle_filled(Pos2::new(center.x + 8.0, center.y), 4.0, Color32::WHITE);
-            p.circle_filled(Pos2::new(center.x - 2.0, center.y + 12.0), 4.0, Color32::WHITE);
+            p.circle_filled(
+                Pos2::new(center.x - 2.0, center.y + 12.0),
+                4.0,
+                Color32::WHITE,
+            );
         }
     }
 
@@ -2600,33 +3516,75 @@ fn curated_card(ui: &mut Ui, c: &CuratedCollection) -> bool {
     let size = Vec2::new(164.0, 196.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
-    p.rect_filled(rect, 8.0, if resp.hovered() { BG_CARD_HOVER } else { BG_CARD });
+    p.rect_filled(
+        rect,
+        8.0,
+        if resp.hovered() {
+            BG_CARD_HOVER
+        } else {
+            BG_CARD
+        },
+    );
 
     let center = Pos2::new(rect.center().x, rect.top() + 78.0);
     let ca = Color32::from_rgb(c.color_a[0], c.color_a[1], c.color_a[2]);
     let cb = Color32::from_rgb(c.color_b[0], c.color_b[1], c.color_b[2]);
     p.circle_filled(center, 54.0, cb);
     p.circle_filled(Pos2::new(center.x - 10.0, center.y - 12.0), 40.0, ca);
-    p.circle_stroke(center, 54.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
+    p.circle_stroke(
+        center,
+        54.0,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
+    );
 
     let stroke = Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
     match c.motif {
         "waves" => {
             for dy in [-8.0, 4.0, 16.0] {
-                p.line_segment([Pos2::new(center.x - 22.0, center.y + dy), Pos2::new(center.x + 22.0, center.y + dy)], stroke);
+                p.line_segment(
+                    [
+                        Pos2::new(center.x - 22.0, center.y + dy),
+                        Pos2::new(center.x + 22.0, center.y + dy),
+                    ],
+                    stroke,
+                );
             }
         }
         "slash" => {
-            p.line_segment([Pos2::new(center.x - 18.0, center.y + 18.0), Pos2::new(center.x + 18.0, center.y - 18.0)], stroke);
-            p.line_segment([Pos2::new(center.x - 10.0, center.y - 10.0), Pos2::new(center.x + 14.0, center.y + 14.0)], stroke);
+            p.line_segment(
+                [
+                    Pos2::new(center.x - 18.0, center.y + 18.0),
+                    Pos2::new(center.x + 18.0, center.y - 18.0),
+                ],
+                stroke,
+            );
+            p.line_segment(
+                [
+                    Pos2::new(center.x - 10.0, center.y - 10.0),
+                    Pos2::new(center.x + 14.0, center.y + 14.0),
+                ],
+                stroke,
+            );
         }
         "rings" => {
             p.circle_stroke(center, 22.0, stroke);
             p.circle_stroke(center, 11.0, stroke);
         }
         _ => {
-            for (dx, h) in [(-14.0, 8.0), (-7.0, 18.0), (0.0, 24.0), (7.0, 14.0), (14.0, 9.0)] {
-                p.line_segment([Pos2::new(center.x + dx, center.y - h), Pos2::new(center.x + dx, center.y + h)], stroke);
+            for (dx, h) in [
+                (-14.0, 8.0),
+                (-7.0, 18.0),
+                (0.0, 24.0),
+                (7.0, 14.0),
+                (14.0, 9.0),
+            ] {
+                p.line_segment(
+                    [
+                        Pos2::new(center.x + dx, center.y - h),
+                        Pos2::new(center.x + dx, center.y + h),
+                    ],
+                    stroke,
+                );
             }
         }
     }
@@ -2645,7 +3603,15 @@ fn collection_sphere_card(ui: &mut Ui, name: &str, color: Color32, count: usize)
     let size = Vec2::new(168.0, 198.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
-    p.rect_filled(rect, 8.0, if resp.hovered() { BG_CARD_HOVER } else { BG_CARD });
+    p.rect_filled(
+        rect,
+        8.0,
+        if resp.hovered() {
+            BG_CARD_HOVER
+        } else {
+            BG_CARD
+        },
+    );
 
     let center = Pos2::new(rect.center().x, rect.top() + 78.0);
     p.circle_filled(center, 54.0, color);
@@ -2707,9 +3673,17 @@ fn pill_toggle(ui: &mut Ui, on: &mut bool) -> bool {
         *on = !*on;
     }
     let p = ui.painter();
-    let bg = if *on { ACCENT_BLUE } else { Color32::from_rgb(72, 72, 78) };
+    let bg = if *on {
+        ACCENT_BLUE
+    } else {
+        Color32::from_rgb(72, 72, 78)
+    };
     p.rect_filled(rect, Rounding::same(9.0), bg);
-    let knob_x = if *on { rect.right() - 9.0 } else { rect.left() + 9.0 };
+    let knob_x = if *on {
+        rect.right() - 9.0
+    } else {
+        rect.left() + 9.0
+    };
     p.circle_filled(Pos2::new(knob_x, rect.center().y), 6.5, Color32::WHITE);
     resp.clicked()
 }
@@ -2719,4 +3693,43 @@ fn col_toggle(ui: &mut Ui, label: &str, val: &mut bool) {
         pill_toggle(ui, val);
         ui.label(RichText::new(label).size(FONT_H2).color(TEXT_PRIMARY));
     });
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    #[test]
+    fn clicking_a_suggestion_fills_search_after_pointer_release() {
+        let mut app = SFXCraftApp::new(None, Some("home".into()));
+        app.search_history = vec!["rain".into()];
+        let ctx = egui::Context::default();
+        let frame = |app: &mut SFXCraftApp, events| {
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 820.0))),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.ui_frame(ctx));
+        };
+        frame(&mut app, vec![]);
+        ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let popup = ctx.memory(|m| m.area_rect(Id::new("search_autocomplete_area")).unwrap());
+        let pos = popup.center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![button(false)]);
+        frame(&mut app, vec![]);
+        assert_eq!(app.current_tab().search_query, "rain");
+        assert!(matches!(app.current_tab().view, ViewKind::AllLocal));
+        assert!(!ctx.memory(|m| m.is_popup_open(Id::new("search_autocomplete"))));
+    }
 }

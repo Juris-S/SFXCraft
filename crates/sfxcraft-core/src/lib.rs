@@ -95,6 +95,49 @@ pub enum PitchSliderMode {
     Percent,
 }
 
+/// Search modes of the advanced search popup; drives the bar placeholder. The
+/// distinction is ranking-side in the reference; locally all available modes run
+/// the same keyword match until the model milestone lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchMode {
+    NaturalLanguage,
+    Balanced,
+    Keywords,
+}
+
+/// Search-in scope from the advanced search popup, over the fields we actually hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchIn {
+    AllColumns,
+    NameAndDescription,
+    Name,
+    Description,
+    Category,
+    UcsCode,
+}
+
+impl SearchIn {
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchIn::AllColumns => "All columns",
+            SearchIn::NameAndDescription => "Name and description",
+            SearchIn::Name => "Name",
+            SearchIn::Description => "Description",
+            SearchIn::Category => "Category",
+            SearchIn::UcsCode => "UCS code",
+        }
+    }
+
+    pub const ALL: [SearchIn; 6] = [
+        SearchIn::AllColumns,
+        SearchIn::NameAndDescription,
+        SearchIn::Name,
+        SearchIn::Description,
+        SearchIn::Category,
+        SearchIn::UcsCode,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelMode {
     Stereo,
@@ -167,6 +210,7 @@ impl Default for ColumnVisibility {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)] // settings gain fields over time; old saves load with defaults for new keys
 pub struct AppSettings {
     pub selected_audio_device: Option<String>,
     pub autoplay: bool,
@@ -194,6 +238,11 @@ pub struct AppSettings {
     pub export_replace_spaces: bool,
     pub force_ucs_naming: bool,
     pub columns: ColumnVisibility,
+    pub search_mode: SearchMode,
+    pub search_bar_size: f32,
+    pub smart_sort: bool,
+    pub thesaurus: bool,
+    pub search_in: SearchIn,
 }
 
 impl Default for AppSettings {
@@ -225,6 +274,11 @@ impl Default for AppSettings {
             export_replace_spaces: false,
             force_ucs_naming: false,
             columns: ColumnVisibility::default(),
+            search_mode: SearchMode::Balanced,
+            search_bar_size: 420.0, // Normal per the Search bar size menu
+            smart_sort: false,
+            thesaurus: true, // checked by default per the toggles row
+            search_in: SearchIn::AllColumns,
         }
     }
 }
@@ -265,12 +319,43 @@ pub struct BrowserTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortColumn {
+    BestMatch,
     Name,
     Duration,
     Format,
     Channels,
     Library,
     Category,
+    SampleRate,
+    BitRate,
+}
+
+impl SortColumn {
+    pub fn label(self) -> &'static str {
+        match self {
+            SortColumn::BestMatch => "Best match",
+            SortColumn::Name => "Name",
+            SortColumn::Duration => "Duration",
+            SortColumn::Format => "Format",
+            SortColumn::Channels => "Channels",
+            SortColumn::Library => "Library",
+            SortColumn::Category => "Category",
+            SortColumn::SampleRate => "Sample rate",
+            SortColumn::BitRate => "Bit rate",
+        }
+    }
+
+    pub const ALL: [SortColumn; 9] = [
+        SortColumn::BestMatch,
+        SortColumn::Name,
+        SortColumn::Duration,
+        SortColumn::Format,
+        SortColumn::Channels,
+        SortColumn::Library,
+        SortColumn::Category,
+        SortColumn::SampleRate,
+        SortColumn::BitRate,
+    ];
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -310,6 +395,52 @@ pub fn search_sounds_parallel(sounds: &[SoundItem], query: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Haystack for the search-in scope of the advanced search popup.
+pub fn build_search_hay(s: &SoundItem, scope: SearchIn) -> String {
+    match scope {
+        SearchIn::AllColumns => format!(
+            "{} {} {} {} {} {}",
+            s.name, s.description, s.category, s.library_path, s.ucs_code, s.file_format
+        )
+        .to_ascii_lowercase(),
+        SearchIn::NameAndDescription => {
+            format!("{} {}", s.name, s.description).to_ascii_lowercase()
+        }
+        SearchIn::Name => s.name.to_ascii_lowercase(),
+        SearchIn::Description => s.description.to_ascii_lowercase(),
+        SearchIn::Category => s.category.to_ascii_lowercase(),
+        SearchIn::UcsCode => s.ucs_code.to_ascii_lowercase(),
+    }
+}
+
+/// Whole-word (and consecutive whole-phrase) containment, for the popup's
+/// Match exactly list.
+pub fn whole_word_contains(hay: &str, phrase: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let phrase_words = words(phrase.trim());
+    if phrase_words.is_empty() {
+        return true;
+    }
+    let hay_words = words(hay);
+    hay_words
+        .windows(phrase_words.len())
+        .any(|w| w == phrase_words.as_slice())
+}
+
+/// Comma separated entries from the advanced search popup's line edits.
+pub fn split_comma_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
 pub fn curated_collections() -> Vec<CuratedCollection> {
     vec![
         CuratedCollection {
@@ -331,7 +462,9 @@ pub fn curated_collections() -> Vec<CuratedCollection> {
         CuratedCollection {
             id: "fight",
             name: "Fight & Combat",
-            keywords: &["dagger", "sword", "punch", "shield", "impact", "weapon", "swing"],
+            keywords: &[
+                "dagger", "sword", "punch", "shield", "impact", "weapon", "swing",
+            ],
             color_a: [198, 72, 62],
             color_b: [86, 24, 28],
             motif: "slash",
@@ -469,65 +602,428 @@ pub fn build_demo_library() -> Vec<SoundItem> {
     };
 
     for i in 1..=6u8 {
-        add(&format!("demo:ui_btn_{i}"), &format!("Button_Pressed_{i:02}"), SynthKind::UiButton(i), 0.38, 48000, 24, 1, "UI & Interface Essentials", "Actions", "Designed, UI, Interface, Click, Button, Menu", "Actions", "UIClk");
+        add(
+            &format!("demo:ui_btn_{i}"),
+            &format!("Button_Pressed_{i:02}"),
+            SynthKind::UiButton(i),
+            0.38,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Actions",
+            "Designed, UI, Interface, Click, Button, Menu",
+            "Actions",
+            "UIClk",
+        );
     }
     for i in 1..=4u8 {
-        add(&format!("demo:ui_cancel_{i}"), &format!("Cancel_{i:02}"), SynthKind::UiCancel(i), 0.42, 48000, 24, 1, "UI & Interface Essentials", "Actions", "Designed, UI, Back, Dismiss, Negative", "Actions", "UIBack");
+        add(
+            &format!("demo:ui_cancel_{i}"),
+            &format!("Cancel_{i:02}"),
+            SynthKind::UiCancel(i),
+            0.42,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Actions",
+            "Designed, UI, Back, Dismiss, Negative",
+            "Actions",
+            "UIBack",
+        );
     }
     for i in 1..=4u8 {
-        add(&format!("demo:ui_click_{i}"), &format!("Clicked_In_{i:02}"), SynthKind::UiClick(i), 0.24, 48000, 24, 1, "UI & Interface Essentials", "Actions", "Designed, UI, Tactile, Tick, Crisp", "Actions", "UIClk");
+        add(
+            &format!("demo:ui_click_{i}"),
+            &format!("Clicked_In_{i:02}"),
+            SynthKind::UiClick(i),
+            0.24,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Actions",
+            "Designed, UI, Tactile, Tick, Crisp",
+            "Actions",
+            "UIClk",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:ui_toggle_{i}"), &format!("Switch_Toggle_{i:02}"), SynthKind::UiToggle(i), 0.28, 48000, 24, 1, "UI & Interface Essentials", "Menus", "Designed, UI, Switch, Toggle, State", "Menus", "UISwtch");
+        add(
+            &format!("demo:ui_toggle_{i}"),
+            &format!("Switch_Toggle_{i:02}"),
+            SynthKind::UiToggle(i),
+            0.28,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Menus",
+            "Designed, UI, Switch, Toggle, State",
+            "Menus",
+            "UISwtch",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:coin_{i}"), &format!("Coin_Collect_{i:02}"), SynthKind::CoinPickup(i), 0.65, 44100, 16, 2, "UI & Interface Essentials", "Currency", "Designed, Loot, Coin, Reward, Bright, Chime", "Currency", "UIRewd");
+        add(
+            &format!("demo:coin_{i}"),
+            &format!("Coin_Collect_{i:02}"),
+            SynthKind::CoinPickup(i),
+            0.65,
+            44100,
+            16,
+            2,
+            "UI & Interface Essentials",
+            "Currency",
+            "Designed, Loot, Coin, Reward, Bright, Chime",
+            "Currency",
+            "UIRewd",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:purchase_{i}"), &format!("Item_Purchase_{i:02}"), SynthKind::PurchaseChime(i), 0.95, 44100, 16, 2, "UI & Interface Essentials", "Currency", "Designed, Shop, Purchase, Positive, Melodic", "Currency", "UIRewd");
+        add(
+            &format!("demo:purchase_{i}"),
+            &format!("Item_Purchase_{i:02}"),
+            SynthKind::PurchaseChime(i),
+            0.95,
+            44100,
+            16,
+            2,
+            "UI & Interface Essentials",
+            "Currency",
+            "Designed, Shop, Purchase, Positive, Melodic",
+            "Currency",
+            "UIRewd",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:alert_{i}"), &format!("Notification_Ping_{i:02}"), SynthKind::AlertPing(i), 0.75, 48000, 24, 2, "UI & Interface Essentials", "Notifications", "Designed, Alert, Notification, Bell, Clean", "Notifications", "UIAlrt");
+        add(
+            &format!("demo:alert_{i}"),
+            &format!("Notification_Ping_{i:02}"),
+            SynthKind::AlertPing(i),
+            0.75,
+            48000,
+            24,
+            2,
+            "UI & Interface Essentials",
+            "Notifications",
+            "Designed, Alert, Notification, Bell, Clean",
+            "Notifications",
+            "UIAlrt",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:level_{i}"), &format!("Powerup_Upgrade_{i:02}"), SynthKind::LevelUp(i), 1.45, 48000, 24, 2, "UI & Interface Essentials", "Notifications", "Designed, Jingle, Level Up, Victory, Reward", "Notifications", "UIRewd");
+        add(
+            &format!("demo:level_{i}"),
+            &format!("Powerup_Upgrade_{i:02}"),
+            SynthKind::LevelUp(i),
+            1.45,
+            48000,
+            24,
+            2,
+            "UI & Interface Essentials",
+            "Notifications",
+            "Designed, Jingle, Level Up, Victory, Reward",
+            "Notifications",
+            "UIRewd",
+        );
     }
     for i in 1..=4u8 {
-        add(&format!("demo:dagger_{i}"), &format!("Dagger_Swing_{i:02}"), SynthKind::DaggerSwing(i), 0.48, 48000, 24, 2, "Combat & Weapon Foley", "Blades", "Weapon, Dagger, Whoosh, Swing, Fast, Combat", "Blades", "WEAPSwsh");
+        add(
+            &format!("demo:dagger_{i}"),
+            &format!("Dagger_Swing_{i:02}"),
+            SynthKind::DaggerSwing(i),
+            0.48,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Blades",
+            "Weapon, Dagger, Whoosh, Swing, Fast, Combat",
+            "Blades",
+            "WEAPSwsh",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:sword_{i}"), &format!("Sword_Unsheathe_{i:02}"), SynthKind::SwordUnsheathe(i), 0.92, 48000, 24, 2, "Combat & Weapon Foley", "Blades", "Weapon, Metal, Blade, Draw, Ring, Fantasy", "Blades", "WEAPSwrd");
+        add(
+            &format!("demo:sword_{i}"),
+            &format!("Sword_Unsheathe_{i:02}"),
+            SynthKind::SwordUnsheathe(i),
+            0.92,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Blades",
+            "Weapon, Metal, Blade, Draw, Ring, Fantasy",
+            "Blades",
+            "WEAPSwrd",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:punch_{i}"), &format!("Heavy_Punch_{i:02}"), SynthKind::HeavyPunch(i), 0.55, 48000, 24, 2, "Combat & Weapon Foley", "Impacts", "Fight, Impact, Punch, Hit, Body, Thump", "Impacts", "FGHTImpt");
+        add(
+            &format!("demo:punch_{i}"),
+            &format!("Heavy_Punch_{i:02}"),
+            SynthKind::HeavyPunch(i),
+            0.55,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Impacts",
+            "Fight, Impact, Punch, Hit, Body, Thump",
+            "Impacts",
+            "FGHTImpt",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:shield_{i}"), &format!("Shield_Block_{i:02}"), SynthKind::ShieldBlock(i), 0.72, 48000, 24, 2, "Combat & Weapon Foley", "Impacts", "Fight, Armor, Metal, Clang, Parry, Defend", "Impacts", "METLImpt");
+        add(
+            &format!("demo:shield_{i}"),
+            &format!("Shield_Block_{i:02}"),
+            SynthKind::ShieldBlock(i),
+            0.72,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Impacts",
+            "Fight, Armor, Metal, Clang, Parry, Defend",
+            "Impacts",
+            "METLImpt",
+        );
     }
-    add("demo:rain_1", "Rain_Steady_Loop", SynthKind::RainLoop, 2.4, 48000, 24, 2, "Environment & Ambience", "Nature", "Weather, Rain, Water, Ambience, Loop, Calm", "Nature", "RAINLght");
-    add("demo:wind_1", "Mountain_Wind_Gust", SynthKind::WindGust, 2.2, 48000, 24, 2, "Environment & Ambience", "Nature", "Weather, Wind, Gust, Air, Outdoor, Cold", "Nature", "WINDGust");
-    add("demo:birds_1", "Forest_Morning_Birds", SynthKind::ForestBirds, 2.1, 48000, 24, 2, "Environment & Ambience", "Nature", "Forest, Birds, Chirp, Woodland, Nature, Day", "Nature", "AMBForst");
-    add("demo:ocean_1", "Ocean_Waves_Shore", SynthKind::OceanWaves, 2.6, 48000, 24, 2, "Environment & Ambience", "Nature", "Sea, Ocean, Waves, Beach, Water, Surf", "Nature", "WATROcn");
-    add("demo:city_1", "City_Night_Hum", SynthKind::CityHum, 2.2, 48000, 24, 2, "Environment & Ambience", "Urban", "City, Night, Urban, Distant, Traffic, Drone", "Urban", "AMBCity");
-    add("demo:subway_1", "Subway_Tunnel_Rumble", SynthKind::SubwayRumble, 2.4, 48000, 24, 2, "Environment & Ambience", "Urban", "Urban, Underground, Rumble, Low, Train, Dark", "Urban", "AMBSubw");
+    add(
+        "demo:rain_1",
+        "Rain_Steady_Loop",
+        SynthKind::RainLoop,
+        2.4,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Weather, Rain, Water, Ambience, Loop, Calm",
+        "Nature",
+        "RAINLght",
+    );
+    add(
+        "demo:wind_1",
+        "Mountain_Wind_Gust",
+        SynthKind::WindGust,
+        2.2,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Weather, Wind, Gust, Air, Outdoor, Cold",
+        "Nature",
+        "WINDGust",
+    );
+    add(
+        "demo:birds_1",
+        "Forest_Morning_Birds",
+        SynthKind::ForestBirds,
+        2.1,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Forest, Birds, Chirp, Woodland, Nature, Day",
+        "Nature",
+        "AMBForst",
+    );
+    add(
+        "demo:ocean_1",
+        "Ocean_Waves_Shore",
+        SynthKind::OceanWaves,
+        2.6,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Sea, Ocean, Waves, Beach, Water, Surf",
+        "Nature",
+        "WATROcn",
+    );
+    add(
+        "demo:city_1",
+        "City_Night_Hum",
+        SynthKind::CityHum,
+        2.2,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Urban",
+        "City, Night, Urban, Distant, Traffic, Drone",
+        "Urban",
+        "AMBCity",
+    );
+    add(
+        "demo:subway_1",
+        "Subway_Tunnel_Rumble",
+        SynthKind::SubwayRumble,
+        2.4,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Urban",
+        "Urban, Underground, Rumble, Low, Train, Dark",
+        "Urban",
+        "AMBSubw",
+    );
     for i in 1..=3u8 {
-        add(&format!("demo:plasma_{i}"), &format!("Plasma_Pulse_{i:02}"), SynthKind::PlasmaPulse(i), 0.62, 48000, 24, 2, "Sci-Fi & Tech", "Lasers", "Sci-Fi, Laser, Energy, Blaster, Pulse, Zap", "Lasers", "SCIFWeap");
+        add(
+            &format!("demo:plasma_{i}"),
+            &format!("Plasma_Pulse_{i:02}"),
+            SynthKind::PlasmaPulse(i),
+            0.62,
+            48000,
+            24,
+            2,
+            "Sci-Fi & Tech",
+            "Lasers",
+            "Sci-Fi, Laser, Energy, Blaster, Pulse, Zap",
+            "Lasers",
+            "SCIFWeap",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:holo_{i}"), &format!("Holo_Panel_Open_{i:02}"), SynthKind::HoloOpen(i), 0.85, 48000, 24, 2, "Sci-Fi & Tech", "Interface", "Sci-Fi, Hologram, Tech, UI, Futuristic, Sweep", "Interface", "SCIFUi");
+        add(
+            &format!("demo:holo_{i}"),
+            &format!("Holo_Panel_Open_{i:02}"),
+            SynthKind::HoloOpen(i),
+            0.85,
+            48000,
+            24,
+            2,
+            "Sci-Fi & Tech",
+            "Interface",
+            "Sci-Fi, Hologram, Tech, UI, Futuristic, Sweep",
+            "Interface",
+            "SCIFUi",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:warp_{i}"), &format!("Warp_Core_Charge_{i:02}"), SynthKind::WarpCharge(i), 1.55, 48000, 24, 2, "Sci-Fi & Tech", "Engines", "Sci-Fi, Engine, Charge, Riser, Power, Space", "Engines", "SCIFVeh");
+        add(
+            &format!("demo:warp_{i}"),
+            &format!("Warp_Core_Charge_{i:02}"),
+            SynthKind::WarpCharge(i),
+            1.55,
+            48000,
+            24,
+            2,
+            "Sci-Fi & Tech",
+            "Engines",
+            "Sci-Fi, Engine, Charge, Riser, Power, Space",
+            "Engines",
+            "SCIFVeh",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:heal_{i}"), &format!("Revive_Heal_Shimmer_{i:02}"), SynthKind::HealShimmer(i), 1.35, 48000, 24, 2, "Magic & Fantasy", "Spells", "Magic, Heal, Revive, Sparkle, Fantasy, Buff", "Spells", "MAGCSpll");
+        add(
+            &format!("demo:heal_{i}"),
+            &format!("Revive_Heal_Shimmer_{i:02}"),
+            SynthKind::HealShimmer(i),
+            1.35,
+            48000,
+            24,
+            2,
+            "Magic & Fantasy",
+            "Spells",
+            "Magic, Heal, Revive, Sparkle, Fantasy, Buff",
+            "Spells",
+            "MAGCSpll",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:fire_{i}"), &format!("Fireball_Cast_{i:02}"), SynthKind::FireballCast(i), 1.15, 48000, 24, 2, "Magic & Fantasy", "Spells", "Magic, Fire, Flame, Whoosh, Cast, Fantasy", "Spells", "FIREWhsh");
+        add(
+            &format!("demo:fire_{i}"),
+            &format!("Fireball_Cast_{i:02}"),
+            SynthKind::FireballCast(i),
+            1.15,
+            48000,
+            24,
+            2,
+            "Magic & Fantasy",
+            "Spells",
+            "Magic, Fire, Flame, Whoosh, Cast, Fantasy",
+            "Spells",
+            "FIREWhsh",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:potion_{i}"), &format!("Drink_Potion_{i:02}"), SynthKind::PotionDrink(i), 0.95, 44100, 16, 2, "Magic & Fantasy", "Items", "Fantasy, Potion, Liquid, Gulp, Drink, Bubble", "Items", "LIQDPour");
+        add(
+            &format!("demo:potion_{i}"),
+            &format!("Drink_Potion_{i:02}"),
+            SynthKind::PotionDrink(i),
+            0.95,
+            44100,
+            16,
+            2,
+            "Magic & Fantasy",
+            "Items",
+            "Fantasy, Potion, Liquid, Gulp, Drink, Bubble",
+            "Items",
+            "LIQDPour",
+        );
     }
 
     items
+}
+
+#[cfg(test)]
+mod search_scope_tests {
+    use super::*;
+
+    fn item() -> SoundItem {
+        SoundItem {
+            id: "t".to_string(),
+            name: "Big Explosion".to_string(),
+            file_path: None,
+            synth_kind: None,
+            duration_secs: 2.0,
+            sample_rate: 48000,
+            bit_depth: 24,
+            channels: 2,
+            pack_name: "p".to_string(),
+            subfolder: "s".to_string(),
+            library_path: "lib".to_string(),
+            description: "A huge blast outdoors".to_string(),
+            category: "Explosions".to_string(),
+            ucs_code: "EXPL".to_string(),
+            file_format: "wav".to_string(),
+            is_local_disk: false,
+        }
+    }
+
+    #[test]
+    fn hay_respects_scope() {
+        let s = item();
+        assert!(build_search_hay(&s, SearchIn::AllColumns).contains("explosions"));
+        assert!(build_search_hay(&s, SearchIn::Name).contains("big"));
+        assert!(!build_search_hay(&s, SearchIn::Name).contains("blast"));
+        assert!(!build_search_hay(&s, SearchIn::UcsCode).contains("big"));
+    }
+
+    #[test]
+    fn whole_word_matching() {
+        let hay = "big explosion outdoors";
+        assert!(whole_word_contains(hay, "big"));
+        assert!(!whole_word_contains(hay, "bi"));
+        assert!(whole_word_contains(hay, "explosion outdoors"));
+        assert!(!whole_word_contains(hay, "explosion indoor"));
+        assert!(whole_word_contains(hay, "  "));
+    }
+
+    #[test]
+    fn comma_lists_trim_and_drop_empty() {
+        assert_eq!(split_comma_list("Boom, Bang ,"), vec!["boom", "bang"]);
+        assert!(split_comma_list(" ,, ").is_empty());
+    }
 }

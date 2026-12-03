@@ -95,6 +95,49 @@ pub enum PitchSliderMode {
     Percent,
 }
 
+/// Search modes of the advanced search popup; drives the bar placeholder. The
+/// distinction is ranking-side in the reference; locally all available modes run
+/// the same keyword match until the model milestone lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchMode {
+    NaturalLanguage,
+    Balanced,
+    Keywords,
+}
+
+/// Search-in scope from the advanced search popup, over the fields we actually hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SearchIn {
+    AllColumns,
+    NameAndDescription,
+    Name,
+    Description,
+    Category,
+    UcsCode,
+}
+
+impl SearchIn {
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchIn::AllColumns => "All columns",
+            SearchIn::NameAndDescription => "Name and description",
+            SearchIn::Name => "Name",
+            SearchIn::Description => "Description",
+            SearchIn::Category => "Category",
+            SearchIn::UcsCode => "UCS code",
+        }
+    }
+
+    pub const ALL: [SearchIn; 6] = [
+        SearchIn::AllColumns,
+        SearchIn::NameAndDescription,
+        SearchIn::Name,
+        SearchIn::Description,
+        SearchIn::Category,
+        SearchIn::UcsCode,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChannelMode {
     Stereo,
@@ -167,6 +210,7 @@ impl Default for ColumnVisibility {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)] // settings gain fields over time; old saves load with defaults for new keys
 pub struct AppSettings {
     pub selected_audio_device: Option<String>,
     pub autoplay: bool,
@@ -194,6 +238,11 @@ pub struct AppSettings {
     pub export_replace_spaces: bool,
     pub force_ucs_naming: bool,
     pub columns: ColumnVisibility,
+    pub search_mode: SearchMode,
+    pub search_bar_size: f32,
+    pub smart_sort: bool,
+    pub thesaurus: bool,
+    pub search_in: SearchIn,
 }
 
 impl Default for AppSettings {
@@ -225,6 +274,11 @@ impl Default for AppSettings {
             export_replace_spaces: false,
             force_ucs_naming: false,
             columns: ColumnVisibility::default(),
+            search_mode: SearchMode::Balanced,
+            search_bar_size: 420.0, // Normal per the Search bar size menu
+            smart_sort: false,
+            thesaurus: true, // checked by default per the toggles row
+            search_in: SearchIn::AllColumns,
         }
     }
 }
@@ -265,12 +319,43 @@ pub struct BrowserTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortColumn {
+    BestMatch,
     Name,
     Duration,
     Format,
     Channels,
     Library,
     Category,
+    SampleRate,
+    BitRate,
+}
+
+impl SortColumn {
+    pub fn label(self) -> &'static str {
+        match self {
+            SortColumn::BestMatch => "Best match",
+            SortColumn::Name => "Name",
+            SortColumn::Duration => "Duration",
+            SortColumn::Format => "Format",
+            SortColumn::Channels => "Channels",
+            SortColumn::Library => "Library",
+            SortColumn::Category => "Category",
+            SortColumn::SampleRate => "Sample rate",
+            SortColumn::BitRate => "Bit rate",
+        }
+    }
+
+    pub const ALL: [SortColumn; 9] = [
+        SortColumn::BestMatch,
+        SortColumn::Name,
+        SortColumn::Duration,
+        SortColumn::Format,
+        SortColumn::Channels,
+        SortColumn::Library,
+        SortColumn::Category,
+        SortColumn::SampleRate,
+        SortColumn::BitRate,
+    ];
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -307,6 +392,52 @@ pub fn search_sounds_parallel(sounds: &[SoundItem], query: &str) -> Vec<usize> {
             });
             ok.then_some(idx)
         })
+        .collect()
+}
+
+/// Haystack for the search-in scope of the advanced search popup.
+pub fn build_search_hay(s: &SoundItem, scope: SearchIn) -> String {
+    match scope {
+        SearchIn::AllColumns => format!(
+            "{} {} {} {} {} {}",
+            s.name, s.description, s.category, s.library_path, s.ucs_code, s.file_format
+        )
+        .to_ascii_lowercase(),
+        SearchIn::NameAndDescription => {
+            format!("{} {}", s.name, s.description).to_ascii_lowercase()
+        }
+        SearchIn::Name => s.name.to_ascii_lowercase(),
+        SearchIn::Description => s.description.to_ascii_lowercase(),
+        SearchIn::Category => s.category.to_ascii_lowercase(),
+        SearchIn::UcsCode => s.ucs_code.to_ascii_lowercase(),
+    }
+}
+
+/// Whole-word (and consecutive whole-phrase) containment, for the popup's
+/// Match exactly list.
+pub fn whole_word_contains(hay: &str, phrase: &str) -> bool {
+    let words = |s: &str| -> Vec<String> {
+        s.to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let phrase_words = words(phrase.trim());
+    if phrase_words.is_empty() {
+        return true;
+    }
+    let hay_words = words(hay);
+    hay_words
+        .windows(phrase_words.len())
+        .any(|w| w == phrase_words.as_slice())
+}
+
+/// Comma separated entries from the advanced search popup's line edits.
+pub fn split_comma_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty())
         .collect()
 }
 
@@ -530,4 +661,55 @@ pub fn build_demo_library() -> Vec<SoundItem> {
     }
 
     items
+}
+
+#[cfg(test)]
+mod search_scope_tests {
+    use super::*;
+
+    fn item() -> SoundItem {
+        SoundItem {
+            id: "t".to_string(),
+            name: "Big Explosion".to_string(),
+            file_path: None,
+            synth_kind: None,
+            duration_secs: 2.0,
+            sample_rate: 48000,
+            bit_depth: 24,
+            channels: 2,
+            pack_name: "p".to_string(),
+            subfolder: "s".to_string(),
+            library_path: "lib".to_string(),
+            description: "A huge blast outdoors".to_string(),
+            category: "Explosions".to_string(),
+            ucs_code: "EXPL".to_string(),
+            file_format: "wav".to_string(),
+            is_local_disk: false,
+        }
+    }
+
+    #[test]
+    fn hay_respects_scope() {
+        let s = item();
+        assert!(build_search_hay(&s, SearchIn::AllColumns).contains("explosions"));
+        assert!(build_search_hay(&s, SearchIn::Name).contains("big"));
+        assert!(!build_search_hay(&s, SearchIn::Name).contains("blast"));
+        assert!(!build_search_hay(&s, SearchIn::UcsCode).contains("big"));
+    }
+
+    #[test]
+    fn whole_word_matching() {
+        let hay = "big explosion outdoors";
+        assert!(whole_word_contains(hay, "big"));
+        assert!(!whole_word_contains(hay, "bi"));
+        assert!(whole_word_contains(hay, "explosion outdoors"));
+        assert!(!whole_word_contains(hay, "explosion indoor"));
+        assert!(whole_word_contains(hay, "  "));
+    }
+
+    #[test]
+    fn comma_lists_trim_and_drop_empty() {
+        assert_eq!(split_comma_list("Boom, Bang ,"), vec!["boom", "bang"]);
+        assert!(split_comma_list(" ,, ").is_empty());
+    }
 }

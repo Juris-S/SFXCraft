@@ -10,19 +10,51 @@ use sfxcraft_dsp::{export_wav, DecodedAudio, MidiNoteEvent, WaveformData};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-// Exact palette extracted from styleSheetHardcodedModern.pyc @ 0x26e27ba
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 16, 16);     // #101010
-pub const BG_TOPBAR: Color32 = Color32::from_rgb(20, 20, 20);      // #141414
-pub const BG_MAIN: Color32 = Color32::from_rgb(24, 24, 24);        // #181818
-pub const BG_CARD: Color32 = Color32::from_rgb(32, 32, 32);        // #202020
-pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(45, 46, 46);  // #2D2E2E
-pub const BG_PILL_ACTIVE: Color32 = Color32::from_rgb(61, 61, 61); // #3d3d3d
-pub const BG_PLAYER: Color32 = Color32::from_rgb(18, 18, 20);
-pub const ACCENT_BLUE: Color32 = Color32::from_rgb(15, 97, 235);   // #0F61EB
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(235, 235, 238);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(152, 152, 158);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(104, 104, 110);
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(45, 46, 46);  // #2D2E2E
+// Palette and metrics from the reference app's global stylesheet (styleSheetHardcodedModern,
+// decompiled; selector cited per token). Interaction states there are white-alpha overlays;
+// opaque tokens are the overlay composited over the noted surface, never invented.
+pub const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 16, 16); // #101010 SideBar, UCSCategoryBrowserWidget, FileMetaDataUI
+pub const BG_TOPBAR: Color32 = Color32::from_rgb(33, 33, 33); // TabsBackground rgba(255,255,255,0.04) over #181818
+pub const BG_MAIN: Color32 = Color32::from_rgb(24, 24, 24); // #181818 PageScrollArea
+pub const BG_CARD: Color32 = Color32::from_rgb(32, 32, 32); // #202020 QHeaderView::section
+pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(50, 50, 50); // item:hover 0.08 white over #202020
+pub const BG_PILL_ACTIVE: Color32 = Color32::from_rgb(68, 68, 68); // #444444 TabButton#vertical:checked
+pub const BG_PLAYER: Color32 = Color32::from_rgb(0, 0, 0); // audioEditorView, waveformView: black
+
+// Pending adoption by the parity audit matrix; values cited, never invented.
+#[allow(dead_code)]
+pub const MENU_BG: Color32 = Color32::from_rgb(25, 25, 25); // QMenu rgb(25,25,25)
+pub const DIALOG_BG: Color32 = Color32::from_rgb(8, 8, 8); // QDialog rgb(8,8,8)
+#[allow(dead_code)]
+pub const COMBO_POPUP_BG: Color32 = Color32::from_rgb(33, 33, 33); // QComboBox QAbstractItemView #212121
+pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0, 114, 255); // primaryColor QColor(0,114,255) #0072FF
+#[allow(dead_code)]
+pub const ACCENT_BLUE_HOVER: Color32 = Color32::from_rgb(10, 120, 255); // primary +10/+6/+4
+#[allow(dead_code)]
+pub const ACCENT_THIN: Color32 = Color32::from_rgb(51, 142, 255); // primary +51/+28/+0
+pub const ACCENT_SELECTED_ITEM: Color32 = Color32::from_rgb(6, 91, 195); // primary +6/-23/-58
+#[allow(dead_code)]
+pub const ATTENTION: Color32 = Color32::from_rgb(255, 125, 125); // ATTENTION_COLOR
+#[allow(dead_code)]
+pub const ATTENTION_HOVER: Color32 = Color32::from_rgb(255, 150, 150); // ATTENTION_COLOR_HOVER
+#[allow(dead_code)]
+pub const ALL_GOOD: Color32 = Color32::from_rgb(64, 232, 96); // ALL_GOOD_COLOR
+#[allow(dead_code)]
+pub const STATUS_WARNING: Color32 = Color32::from_rgb(255, 64, 52); // WARNING
+#[allow(dead_code)]
+pub const SEGMENTS_COLOR: Color32 = Color32::from_rgb(179, 0, 240); // SEGMENTS_COLOR
+#[allow(dead_code)]
+pub const SEGMENTS_DARK: Color32 = Color32::from_rgb(62, 33, 71); // SEGMENTS_COLOR_DARK
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgba_premultiplied(204, 204, 204, 204); // rgba(255,255,255,0.8)
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153); // rgba(255,255,255,0.6)
+pub const TEXT_MUTED: Color32 = Color32::from_rgba_premultiplied(102, 102, 102, 102); // rgba(255,255,255,0.4)
+#[allow(dead_code)]
+pub const TEXT_INFO: Color32 = Color32::from_rgba_premultiplied(77, 77, 77, 77); // rgba(255,255,255,0.3)
+#[allow(dead_code)]
+pub const TEXT_DISABLED: Color32 = Color32::from_rgba_premultiplied(51, 51, 51, 51); // rgba(255,255,255,0.2)
+#[allow(dead_code)]
+pub const TEXT_ALERT: Color32 = Color32::from_rgba_premultiplied(153, 45, 45, 153); // QLabel#alert rgba(255,75,75,0.6)
+pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(70, 70, 70); // GridLines="2" 0.2 white over #181818
 
 pub struct SFXCraftApp {
     pub sounds: Vec<SoundItem>,
@@ -536,16 +568,16 @@ impl SFXCraftApp {
         let mut style = (*ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
         style.visuals.panel_fill = BG_MAIN;
-        style.visuals.window_fill = BG_CARD;
+        style.visuals.window_fill = DIALOG_BG; // QDialog rgb(8,8,8)
         style.visuals.extreme_bg_color = BG_SIDEBAR;
-        style.visuals.faint_bg_color = Color32::from_rgb(31, 31, 34);
-        style.visuals.selection.bg_fill = ACCENT_BLUE;
-        style.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        style.visuals.faint_bg_color = Color32::from_rgb(29, 29, 29); // Contrast="2" root 0.02 white over #181818
+        style.visuals.selection.bg_fill = ACCENT_SELECTED_ITEM; // fileListTree::item:selected
+        style.visuals.selection.stroke = Stroke::NONE; // selections have no outline in the reference
         style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
         style.visuals.widgets.noninteractive.bg_fill = BG_CARD;
-        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(44, 44, 48);
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(52, 52, 52); // topBarButton 0.12 white over #181818
         style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 56, 62);
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(61, 61, 61); // topBarButton:hover 0.16 white over #181818
         style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
         style.visuals.widgets.active.bg_fill = ACCENT_BLUE;
         style.visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);

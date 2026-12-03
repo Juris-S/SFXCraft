@@ -1,6 +1,6 @@
 use egui::{
     Align, Color32, FontId, Frame, Id, Key, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense,
-    Shape, Stroke, Ui, Vec2,
+    Shadow, Shape, Stroke, Ui, Vec2,
 };
 use sfxcraft_audio::{
     decode_sound_item, platform_audio_backend_name, scan_local_folder, AudioEngine,
@@ -14,7 +14,9 @@ use std::path::PathBuf;
 // decompiled; selector cited per token). Interaction states there are white-alpha overlays;
 // opaque tokens are the overlay composited over the noted surface, never invented.
 pub const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 16, 16); // #101010 SideBar, UCSCategoryBrowserWidget, FileMetaDataUI
+#[allow(dead_code)] // tabs bar token, adoption pending milestone 13
 pub const BG_TOPBAR: Color32 = Color32::from_rgb(33, 33, 33); // TabsBackground rgba(255,255,255,0.04) over #181818
+pub const MENU_BAR_BG: Color32 = Color32::from_rgb(26, 26, 26); // QMenuBar background rgb(26,26,26)
 pub const BG_MAIN: Color32 = Color32::from_rgb(24, 24, 24); // #181818 PageScrollArea
 pub const BG_CARD: Color32 = Color32::from_rgb(32, 32, 32); // #202020 QHeaderView::section
 pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(50, 50, 50); // item:hover 0.08 white over #202020
@@ -24,6 +26,7 @@ pub const BG_PLAYER: Color32 = Color32::from_rgb(0, 0, 0); // audioEditorView, w
 // Pending adoption by the parity audit matrix; values cited, never invented.
 #[allow(dead_code)]
 pub const MENU_BG: Color32 = Color32::from_rgb(25, 25, 25); // QMenu rgb(25,25,25)
+#[allow(dead_code)]
 pub const DIALOG_BG: Color32 = Color32::from_rgb(8, 8, 8); // QDialog rgb(8,8,8)
 #[allow(dead_code)]
 pub const COMBO_POPUP_BG: Color32 = Color32::from_rgb(33, 33, 33); // QComboBox QAbstractItemView #212121
@@ -55,6 +58,15 @@ pub const TEXT_DISABLED: Color32 = Color32::from_rgba_premultiplied(51, 51, 51, 
 #[allow(dead_code)]
 pub const TEXT_ALERT: Color32 = Color32::from_rgba_premultiplied(153, 45, 45, 153); // QLabel#alert rgba(255,75,75,0.6)
 pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(70, 70, 70); // GridLines="2" 0.2 white over #181818
+
+// Spec typography scale. egui points are 1:1 with reference px: egui scales
+// points by pixels_per_point (OS dpi), the same factor Qt applies to QSS px
+// (styleSheetHardcodedModern.py:64), so the px values are used verbatim.
+pub const FONT_BODY: f32 = 12.0; // 12px global rule: body, labels, menu items
+pub const FONT_H2: f32 = 14.0; // 14px headers, alert rows
+pub const FONT_TITLE: f32 = 16.0; // 16px groupbox headings
+pub const FONT_SMALL: f32 = 10.0; // 10px pills, small controls, section labels
+pub const FONT_MENU_BAR: f32 = 11.0; // QMenuBar font-size 11px
 
 pub struct SFXCraftApp {
     pub sounds: Vec<SoundItem>,
@@ -564,11 +576,48 @@ impl SFXCraftApp {
         tree
     }
 
+    // QMenu::item contract: transparent rest background, 0.08 white hover, square corners.
+    fn menu_item_visuals(ui: &mut Ui) {
+        let v = ui.visuals_mut();
+        v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+        v.widgets.hovered.bg_fill = Color32::from_rgb(43, 43, 43); // 0.08 white over #191919
+        v.widgets.active.bg_fill = Color32::from_rgb(43, 43, 43);
+        v.widgets.inactive.rounding = Rounding::same(0.0);
+        v.widgets.hovered.rounding = Rounding::same(0.0);
+        v.widgets.active.rounding = Rounding::same(0.0);
+    }
+
     pub fn configure_visuals(ctx: &egui::Context) {
+        // Reference loads Segoe UI app-wide on Windows (styleSheetHardcodedModern.py:70);
+        // wasm has no font file and keeps egui defaults.
+        if let Ok(segoe) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts
+                .font_data
+                .insert("segoe_ui".to_owned(), egui::FontData::from_owned(segoe));
+            fonts
+                .families
+                .get_mut(&egui::FontFamily::Proportional)
+                .expect("Proportional family always exists")
+                .insert(0, "segoe_ui".to_owned());
+            ctx.set_fonts(fonts);
+        }
         let mut style = (*ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
         style.visuals.panel_fill = BG_MAIN;
-        style.visuals.window_fill = DIALOG_BG; // QDialog rgb(8,8,8)
+        // shortcut: egui has one fill for menus, popups, tooltips and windows, QMenu wins
+        style.visuals.window_fill = MENU_BG;
+        style.visuals.menu_rounding = Rounding::same(0.0); // QMenu has no radius rule
+        style.visuals.window_stroke = Stroke::NONE; // QMenu has no border rule
+        style.visuals.popup_shadow = Shadow::NONE; // reference has no popup shadows
+        let mut text_styles = BTreeMap::new();
+        text_styles.insert(egui::TextStyle::Heading, FontId::proportional(FONT_TITLE));
+        text_styles.insert(egui::TextStyle::Body, FontId::proportional(FONT_BODY));
+        text_styles.insert(egui::TextStyle::Button, FontId::proportional(FONT_BODY));
+        text_styles.insert(egui::TextStyle::Small, FontId::proportional(FONT_SMALL));
+        text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(FONT_BODY));
+        style.text_styles = text_styles;
         style.visuals.extreme_bg_color = BG_SIDEBAR;
         style.visuals.faint_bg_color = Color32::from_rgb(29, 29, 29); // Contrast="2" root 0.02 white over #181818
         style.visuals.selection.bg_fill = ACCENT_SELECTED_ITEM; // fileListTree::item:selected
@@ -667,7 +716,7 @@ impl SFXCraftApp {
         // 1. Top Menu Bar
         egui::TopBottomPanel::top("menu_bar")
             .exact_height(26.0)
-            .frame(Frame::none().fill(BG_TOPBAR).inner_margin(Margin::symmetric(8.0, 3.0)))
+            .frame(Frame::none().fill(MENU_BAR_BG).inner_margin(Margin::symmetric(8.0, 3.0)))
             .show(ctx, |ui| {
                 self.render_menu_bar(ui, now);
             });
@@ -760,7 +809,7 @@ impl SFXCraftApp {
                             .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
                             .inner_margin(Margin::symmetric(12.0, 7.0))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(msg).color(Color32::WHITE).size(12.5));
+                                ui.label(RichText::new(msg).color(Color32::WHITE).size(FONT_H2));
                             });
                     });
             } else {
@@ -825,7 +874,8 @@ impl SFXCraftApp {
     fn render_menu_bar(&mut self, ui: &mut Ui, now: f64) {
         egui::menu::bar(ui, |ui| {
             ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
-            ui.menu_button(RichText::new("File").size(12.0).color(TEXT_SECONDARY), |ui| {
+            ui.menu_button(RichText::new("File").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
+                Self::menu_item_visuals(ui);
                 if ui.button("Add Local Folder...").clicked() {
                     ui.close_menu();
                     self.add_local_folder_dialog(now);
@@ -844,7 +894,8 @@ impl SFXCraftApp {
                     self.navigate_current_tab(ViewKind::Settings(SettingsSection::Playback), "Settings");
                 }
             });
-            ui.menu_button(RichText::new("Edit").size(12.0).color(TEXT_SECONDARY), |ui| {
+            ui.menu_button(RichText::new("Edit").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
+                Self::menu_item_visuals(ui);
                 if ui.button("Toggle Star on Selected (S)").clicked() {
                     ui.close_menu();
                     if let Some(id) = self.selected_sound_id.clone() {
@@ -866,7 +917,8 @@ impl SFXCraftApp {
                     self.sel_end_norm = 1.0;
                 }
             });
-            ui.menu_button(RichText::new("Database").size(12.0).color(TEXT_SECONDARY), |ui| {
+            ui.menu_button(RichText::new("Database").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
+                Self::menu_item_visuals(ui);
                 if ui.button("Rescan Local Folders").clicked() {
                     ui.close_menu();
                     self.sounds = if self.local_folders.is_empty() {
@@ -890,7 +942,8 @@ impl SFXCraftApp {
                     self.navigate_current_tab(ViewKind::Settings(SettingsSection::Ucs), "Settings");
                 }
             });
-            ui.menu_button(RichText::new("Window").size(12.0).color(TEXT_SECONDARY), |ui| {
+            ui.menu_button(RichText::new("Window").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
+                Self::menu_item_visuals(ui);
                 if ui.checkbox(&mut self.show_waveform_panel, "Show Waveform Player").clicked() {
                     ui.close_menu();
                 }
@@ -899,7 +952,8 @@ impl SFXCraftApp {
                     self.open_new_tab(ViewKind::Home, "Home");
                 }
             });
-            ui.menu_button(RichText::new("Help").size(12.0).color(TEXT_SECONDARY), |ui| {
+            ui.menu_button(RichText::new("Help").size(FONT_MENU_BAR).color(TEXT_PRIMARY), |ui| {
+                Self::menu_item_visuals(ui);
                 ui.label(RichText::new("SFXCraft - Desktop Sound Effects Browser").strong());
                 ui.label("Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse");
             });
@@ -917,7 +971,7 @@ impl SFXCraftApp {
                 .show(ui, |ui| {
                     ui.set_width(search_w);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("🏷").color(Color32::from_rgb(55, 55, 60)).size(13.0));
+                        ui.label(RichText::new("🏷").color(Color32::from_rgb(55, 55, 60)).size(FONT_H2));
                         let mut query = self.current_tab().search_query.clone();
                         let edit = egui::TextEdit::singleline(&mut query)
                             .hint_text(
@@ -953,8 +1007,10 @@ impl SFXCraftApp {
                         };
                         if ui
                             .add(
-                                egui::Button::new(RichText::new("<>").color(syntax_color).size(11.5))
-                                    .frame(false),
+                                egui::Button::new(
+                                    RichText::new("<>").color(syntax_color).size(FONT_SMALL),
+                                )
+                                .frame(false),
                             )
                             .on_hover_text("Toggle advanced exclusion syntax (-word)")
                             .clicked()
@@ -988,7 +1044,7 @@ impl SFXCraftApp {
                                 egui::Button::new(
                                     RichText::new(&title)
                                         .color(if is_active { Color32::WHITE } else { TEXT_SECONDARY })
-                                        .size(12.5),
+                                        .size(FONT_H2),
                                 )
                                 .frame(false),
                             );
@@ -999,7 +1055,7 @@ impl SFXCraftApp {
                                 && ui
                                     .add(
                                         egui::Button::new(
-                                            RichText::new("×").color(TEXT_MUTED).size(12.0),
+                                            RichText::new("×").color(TEXT_MUTED).size(FONT_BODY),
                                         )
                                         .frame(false),
                                     )
@@ -1019,7 +1075,7 @@ impl SFXCraftApp {
 
             if ui
                 .add(
-                    egui::Button::new(RichText::new("+").size(14.0).color(TEXT_SECONDARY))
+                    egui::Button::new(RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY))
                         .fill(Color32::from_rgb(42, 42, 46))
                         .min_size(Vec2::new(26.0, 26.0)),
                 )
@@ -1034,7 +1090,7 @@ impl SFXCraftApp {
                 let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
                 let gear_btn = egui::Button::new(
                     RichText::new("⚙")
-                        .size(15.0)
+                        .size(FONT_TITLE)
                         .color(if in_settings { ACCENT_BLUE } else { TEXT_SECONDARY }),
                 )
                 .fill(Color32::from_rgb(42, 42, 46))
@@ -1050,19 +1106,35 @@ impl SFXCraftApp {
                     }
                 }
 
-                let wf_btn = egui::Button::new(
-                    RichText::new("||")
-                        .size(13.0)
-                        .strong()
-                        .color(if self.show_waveform_panel {
-                            ACCENT_BLUE
-                        } else {
-                            TEXT_SECONDARY
-                        }),
-                )
-                .fill(Color32::from_rgb(42, 42, 46))
-                .min_size(Vec2::new(28.0, 26.0));
-                if ui.add(wf_btn).on_hover_text("Toggle Waveform Player").clicked() {
+                let wf_color = if self.show_waveform_panel {
+                    ACCENT_BLUE
+                } else {
+                    TEXT_SECONDARY
+                };
+                let wf_btn = egui::Button::new(RichText::new("").size(FONT_H2))
+                    .fill(Color32::from_rgb(42, 42, 46))
+                    .min_size(Vec2::new(28.0, 26.0));
+                let wf_resp = ui.add(wf_btn);
+                // Mini waveform, painter-drawn: no reference glyph exists and font
+                // coverage for wave characters is unreliable across the fallback chain.
+                // Inset by the live button content padding so it optically matches
+                // the glyph buttons beside it.
+                let pad = ui.style().spacing.button_padding;
+                let wf_inner = Rect::from_min_max(wf_resp.rect.min + pad, wf_resp.rect.max - pad);
+                let wf_c = wf_inner.center();
+                let bar_w = wf_inner.width() * 0.15;
+                let pitch = wf_inner.width() * 0.19;
+                let wf_start = wf_c.x - (bar_w + pitch * 4.0) / 2.0;
+                for (i, hf) in [0.17, 0.38, 0.55, 0.38, 0.17].iter().enumerate() {
+                    let h = wf_inner.height() * hf;
+                    let x = wf_start + i as f32 * pitch;
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(Pos2::new(x, wf_c.y - h / 2.0), Vec2::new(bar_w, h)),
+                        Rounding::same(1.0),
+                        wf_color,
+                    );
+                }
+                if wf_resp.on_hover_text("Toggle Waveform Player").clicked() {
                     self.show_waveform_panel = !self.show_waveform_panel;
                 }
             });
@@ -1082,14 +1154,14 @@ impl SFXCraftApp {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("LIBRARIES")
-                        .size(10.5)
+                        .size(FONT_SMALL)
                         .color(TEXT_MUTED)
                         .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("+").size(13.0).color(TEXT_SECONDARY))
+                            egui::Button::new(RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY))
                                 .frame(false),
                         )
                         .on_hover_text("Add local sound folder")
@@ -1116,7 +1188,7 @@ impl SFXCraftApp {
                     let arrow = if expanded { "v" } else { ">" };
                     if ui
                         .add(
-                            egui::Button::new(RichText::new(arrow).size(11.0).color(TEXT_MUTED))
+                            egui::Button::new(RichText::new(arrow).size(FONT_SMALL).color(TEXT_MUTED))
                                 .frame(false)
                                 .min_size(Vec2::new(14.0, 20.0)),
                         )
@@ -1164,14 +1236,14 @@ impl SFXCraftApp {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("COLLECTIONS")
-                        .size(10.5)
+                        .size(FONT_SMALL)
                         .color(TEXT_MUTED)
                         .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("+").size(14.0).color(TEXT_SECONDARY))
+                            egui::Button::new(RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY))
                                 .frame(false),
                         )
                         .on_hover_text("Create new collection")
@@ -1226,7 +1298,7 @@ impl SFXCraftApp {
             // ACTIVITY header
             ui.label(
                 RichText::new("ACTIVITY")
-                    .size(10.5)
+                    .size(FONT_SMALL)
                     .color(TEXT_MUTED)
                     .strong(),
             );
@@ -1264,7 +1336,7 @@ impl SFXCraftApp {
             ViewKind::Settings(s) => s,
             _ => SettingsSection::Playback,
         };
-        ui.label(RichText::new("GENERAL").size(10.5).color(TEXT_MUTED).strong());
+        ui.label(RichText::new("GENERAL").size(FONT_SMALL).color(TEXT_MUTED).strong());
         for (sec, label) in [
             (SettingsSection::AudioDevice, "Audio Device"),
             (SettingsSection::Playback, "Playback"),
@@ -1277,7 +1349,7 @@ impl SFXCraftApp {
             }
         }
         ui.add_space(12.0);
-        ui.label(RichText::new("DATABASE").size(10.5).color(TEXT_MUTED).strong());
+        ui.label(RichText::new("DATABASE").size(FONT_SMALL).color(TEXT_MUTED).strong());
         for (sec, label) in [
             (SettingsSection::LocalDatabase, "Local Database"),
             (SettingsSection::Columns, "Columns"),
@@ -1291,7 +1363,7 @@ impl SFXCraftApp {
 
     fn render_home_view(&mut self, ui: &mut Ui, now: f64) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.label(RichText::new("Collections").size(15.0).color(TEXT_SECONDARY));
+            ui.label(RichText::new("Collections").size(FONT_TITLE).color(TEXT_SECONDARY));
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
@@ -1307,7 +1379,7 @@ impl SFXCraftApp {
             });
 
             ui.add_space(28.0);
-            ui.label(RichText::new("Libraries").size(15.0).color(TEXT_SECONDARY));
+            ui.label(RichText::new("Libraries").size(FONT_TITLE).color(TEXT_SECONDARY));
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
@@ -1327,12 +1399,15 @@ impl SFXCraftApp {
     fn render_curated_grid(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(13.0)).frame(false))
+                .add(
+                    egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(FONT_H2))
+                        .frame(false),
+                )
                 .clicked()
             {
                 self.navigate_current_tab(ViewKind::Home, "Home");
             }
-            ui.label(RichText::new("/  Curated Collections").color(TEXT_PRIMARY).size(13.0));
+            ui.label(RichText::new("/  Curated Collections").color(TEXT_PRIMARY).size(FONT_H2));
         });
         ui.add_space(12.0);
         let curated = self.curated.clone();
@@ -1354,12 +1429,15 @@ impl SFXCraftApp {
     fn render_my_collections_grid(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(13.0)).frame(false))
+                .add(
+                    egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(FONT_H2))
+                        .frame(false),
+                )
                 .clicked()
             {
                 self.navigate_current_tab(ViewKind::Home, "Home");
             }
-            ui.label(RichText::new("/  My Collections").color(TEXT_PRIMARY).size(13.0));
+            ui.label(RichText::new("/  My Collections").color(TEXT_PRIMARY).size(FONT_H2));
         });
         ui.add_space(12.0);
         let cols = self.collections.clone();
@@ -1392,7 +1470,10 @@ impl SFXCraftApp {
         // Breadcrumb + Result count + Quick actions bar
         ui.horizontal(|ui| {
             if ui
-                .add(egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(13.0)).frame(false))
+                .add(
+                    egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(FONT_H2))
+                        .frame(false),
+                )
                 .clicked()
             {
                 self.navigate_current_tab(ViewKind::Home, "Home");
@@ -1424,12 +1505,12 @@ impl SFXCraftApp {
                 }
                 _ => String::new(),
             };
-            ui.label(RichText::new(crumb).color(TEXT_PRIMARY).size(13.0));
+            ui.label(RichText::new(crumb).color(TEXT_PRIMARY).size(FONT_H2));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("🎲").size(13.0).color(TEXT_SECONDARY))
+                        egui::Button::new(RichText::new("🎲").size(FONT_H2).color(TEXT_SECONDARY))
                             .fill(Color32::from_rgb(44, 44, 48))
                             .rounding(Rounding::same(12.0)),
                     )
@@ -1444,7 +1525,7 @@ impl SFXCraftApp {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(format!("{} results", filtered.len()))
-                        .size(12.5)
+                        .size(FONT_H2)
                         .color(TEXT_SECONDARY),
                 );
             });
@@ -1489,7 +1570,7 @@ impl SFXCraftApp {
                     }
                     if cols.description {
                         left_cell(ui, 220.0, |ui| {
-                            ui.label(RichText::new("DESCRIPTION").size(10.5).color(TEXT_MUTED));
+                            ui.label(RichText::new("DESCRIPTION").size(FONT_SMALL).color(TEXT_MUTED));
                         });
                     }
                     if cols.category
@@ -1499,7 +1580,7 @@ impl SFXCraftApp {
                     }
                     if cols.ucs_category {
                         left_cell(ui, 74.0, |ui| {
-                            ui.label(RichText::new("UCS").size(10.5).color(TEXT_MUTED));
+                            ui.label(RichText::new("UCS").size(FONT_SMALL).color(TEXT_MUTED));
                         });
                     }
                 });
@@ -1540,9 +1621,13 @@ impl SFXCraftApp {
                                 };
                                 if ui
                                     .add(
-                                        egui::Button::new(RichText::new(star_txt).color(star_col).size(13.0))
-                                            .frame(false)
-                                            .min_size(Vec2::new(18.0, 18.0)),
+                                        egui::Button::new(
+                                            RichText::new(star_txt)
+                                                .color(star_col)
+                                                .size(FONT_H2),
+                                        )
+                                        .frame(false)
+                                        .min_size(Vec2::new(18.0, 18.0)),
                                     )
                                     .clicked()
                                 {
@@ -1555,7 +1640,7 @@ impl SFXCraftApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(format!("{}  {}", badge, s.name))
-                                                    .size(12.5)
+                                                    .size(FONT_H2)
                                                     .color(if is_selected {
                                                         Color32::WHITE
                                                     } else {
@@ -1570,7 +1655,7 @@ impl SFXCraftApp {
                                     left_cell(ui, 52.0, |ui| {
                                         ui.label(
                                             RichText::new(s.duration_label())
-                                                .size(12.0)
+                                                .size(FONT_BODY)
                                                 .color(TEXT_SECONDARY),
                                         );
                                     });
@@ -1579,7 +1664,7 @@ impl SFXCraftApp {
                                     left_cell(ui, 58.0, |ui| {
                                         ui.label(
                                             RichText::new(s.format_label())
-                                                .size(12.0)
+                                                .size(FONT_BODY)
                                                 .color(TEXT_SECONDARY),
                                         );
                                     });
@@ -1588,7 +1673,7 @@ impl SFXCraftApp {
                                     left_cell(ui, 36.0, |ui| {
                                         ui.label(
                                             RichText::new(s.channels.to_string())
-                                                .size(12.0)
+                                                .size(FONT_BODY)
                                                 .color(TEXT_SECONDARY),
                                         );
                                     });
@@ -1598,7 +1683,7 @@ impl SFXCraftApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&s.library_path)
-                                                    .size(12.0)
+                                                    .size(FONT_BODY)
                                                     .color(TEXT_SECONDARY),
                                             )
                                             .truncate(),
@@ -1610,7 +1695,7 @@ impl SFXCraftApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&s.description)
-                                                    .size(11.5)
+                                                    .size(FONT_SMALL)
                                                     .color(TEXT_MUTED),
                                             )
                                             .truncate(),
@@ -1622,7 +1707,7 @@ impl SFXCraftApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(&s.category)
-                                                    .size(12.0)
+                                                    .size(FONT_BODY)
                                                     .color(TEXT_SECONDARY),
                                             )
                                             .truncate(),
@@ -1633,7 +1718,7 @@ impl SFXCraftApp {
                                     left_cell(ui, 74.0, |ui| {
                                         ui.label(
                                             RichText::new(&s.ucs_code)
-                                                .size(11.5)
+                                                .size(FONT_SMALL)
                                                 .color(ACCENT_BLUE),
                                         );
                                     });
@@ -1685,13 +1770,13 @@ impl SFXCraftApp {
 
         // Top metadata row
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&item.name).size(13.0).color(Color32::WHITE).strong());
+            ui.label(RichText::new(&item.name).size(FONT_H2).color(Color32::WHITE).strong());
             ui.label(
                 RichText::new(format!(
                     "•  {} Hz / {}-bit / {} ch  •  UCS: {}",
                     item.sample_rate, item.bit_depth, item.channels, item.ucs_code
                 ))
-                .size(11.5)
+                .size(FONT_SMALL)
                 .color(TEXT_SECONDARY),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1703,7 +1788,7 @@ impl SFXCraftApp {
                 let cur_t = self.audio.current_playhead_norm * dur;
                 ui.label(
                     RichText::new(format!("{:.2}s / {:.2}s", cur_t, dur))
-                        .size(12.0)
+                        .size(FONT_BODY)
                         .monospace()
                         .color(TEXT_PRIMARY),
                 );
@@ -1865,7 +1950,7 @@ impl SFXCraftApp {
             let play_lbl = if self.audio.is_playing { "⏸ Pause" } else { "▶ Play" };
             if ui
                 .add(
-                    egui::Button::new(RichText::new(play_lbl).color(Color32::WHITE).size(12.5))
+                    egui::Button::new(RichText::new(play_lbl).color(Color32::WHITE).size(FONT_H2))
                         .fill(ACCENT_BLUE)
                         .min_size(Vec2::new(72.0, 26.0)),
                 )
@@ -1875,14 +1960,18 @@ impl SFXCraftApp {
             }
 
             if ui
-                .add(egui::Button::new(RichText::new("⏹").size(13.0)).min_size(Vec2::new(28.0, 26.0)))
+                .add(
+                    egui::Button::new(RichText::new("⏹").size(FONT_H2))
+                        .min_size(Vec2::new(28.0, 26.0)),
+                )
                 .on_hover_text("Stop")
                 .clicked()
             {
                 self.audio.stop();
             }
 
-            // Loop toggle
+            // Loop toggle. Text-only: emoji glyphs ride high on fallback-font
+            // metrics; the reference icon-only loop button comes with milestone 15.
             let loop_col = if self.settings.loop_playback {
                 ACCENT_BLUE
             } else {
@@ -1890,7 +1979,7 @@ impl SFXCraftApp {
             };
             if ui
                 .add(
-                    egui::Button::new(RichText::new("🔁 Loop").size(11.5).color(Color32::WHITE))
+                    egui::Button::new(RichText::new("Loop").size(FONT_SMALL).color(Color32::WHITE))
                         .fill(loop_col)
                         .min_size(Vec2::new(58.0, 26.0)),
                 )
@@ -1907,7 +1996,7 @@ impl SFXCraftApp {
             };
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Rev").size(11.5).color(Color32::WHITE))
+                    egui::Button::new(RichText::new("Rev").size(FONT_SMALL).color(Color32::WHITE))
                         .fill(rev_col)
                         .min_size(Vec2::new(46.0, 26.0)),
                 )
@@ -1919,7 +2008,7 @@ impl SFXCraftApp {
             ui.separator();
 
             // Pitch slider (-24 to +24 semitones)
-            ui.label(RichText::new("Pitch").size(11.5).color(TEXT_SECONDARY));
+            ui.label(RichText::new("Pitch").size(FONT_SMALL).color(TEXT_SECONDARY));
             let pitch_suffix = match self.settings.pitch_slider_mode {
                 PitchSliderMode::Semitones => " st",
                 PitchSliderMode::Percent => " st",
@@ -1934,7 +2023,7 @@ impl SFXCraftApp {
             ui.separator();
 
             // Gain slider (-24 to +12 dB)
-            ui.label(RichText::new("Gain").size(11.5).color(TEXT_SECONDARY));
+            ui.label(RichText::new("Gain").size(FONT_SMALL).color(TEXT_SECONDARY));
             ui.add(
                 egui::Slider::new(&mut self.gain_db, -24.0..=12.0)
                     .fixed_decimals(1)
@@ -1956,7 +2045,7 @@ impl SFXCraftApp {
                         .add(
                             egui::Button::new(
                                 RichText::new(mode.label())
-                                    .size(11.0)
+                                    .size(FONT_SMALL)
                                     .color(if active { Color32::WHITE } else { TEXT_SECONDARY }),
                             )
                             .fill(if active { ACCENT_BLUE } else { Color32::from_rgb(42, 42, 46) })
@@ -1973,9 +2062,13 @@ impl SFXCraftApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("⬇ Export WAV").size(12.0).color(Color32::WHITE))
-                            .fill(ACCENT_BLUE)
-                            .min_size(Vec2::new(98.0, 26.0)),
+                        egui::Button::new(
+                            RichText::new("⬇ Export WAV")
+                                .size(FONT_BODY)
+                                .color(Color32::WHITE),
+                        )
+                        .fill(ACCENT_BLUE)
+                        .min_size(Vec2::new(98.0, 26.0)),
                     )
                     .clicked()
                 {
@@ -1983,8 +2076,9 @@ impl SFXCraftApp {
                 }
 
                 ui.menu_button(
-                    RichText::new("+ Collection").size(12.0).color(TEXT_PRIMARY),
+                    RichText::new("+ Collection").size(FONT_BODY).color(TEXT_PRIMARY),
                     |ui| {
+                        Self::menu_item_visuals(ui);
                         let mut changed = false;
                         for col in &mut self.collections {
                             let has = col.sound_ids.contains(&sound_id);
@@ -2017,7 +2111,7 @@ impl SFXCraftApp {
                 .show(ui, |ui| {
                     ui.set_width(240.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("🔍").color(TEXT_MUTED).size(12.0));
+                        ui.label(RichText::new("🔍").color(TEXT_MUTED).size(FONT_BODY));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.settings_filter)
                                 .hint_text("Find")
@@ -2089,7 +2183,7 @@ impl SFXCraftApp {
                                 ui.label(
                                     RichText::new(format!("[{}] {}", plug.format.label(), plug.name))
                                         .color(TEXT_PRIMARY)
-                                        .size(12.0),
+                                        .size(FONT_BODY),
                                 );
                             });
                         }
@@ -2398,7 +2492,7 @@ fn header_btn(ui: &mut Ui, text: &str, width: f32, active: bool, asc: bool) -> b
             .add(
                 egui::Button::new(
                     RichText::new(label)
-                        .size(10.5)
+                        .size(FONT_SMALL)
                         .color(if active { Color32::WHITE } else { TEXT_MUTED }),
                 )
                 .frame(false),
@@ -2579,7 +2673,7 @@ fn collection_sphere_card(ui: &mut Ui, name: &str, color: Color32, count: usize)
 
 fn settings_header(ui: &mut Ui, title: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(15.0).color(TEXT_PRIMARY));
+        ui.label(RichText::new(title).size(FONT_TITLE).color(TEXT_PRIMARY));
         let rect = ui.available_rect_before_wrap();
         let y = rect.center().y + 4.0;
         ui.painter().line_segment(
@@ -2598,7 +2692,7 @@ fn setting_row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
             |ui| {
                 ui.set_min_width(260.0);
                 ui.set_max_width(260.0);
-                ui.label(RichText::new(label).size(12.5).color(TEXT_SECONDARY));
+                ui.label(RichText::new(label).size(FONT_H2).color(TEXT_SECONDARY));
             },
         );
         control(ui);
@@ -2623,6 +2717,6 @@ fn pill_toggle(ui: &mut Ui, on: &mut bool) -> bool {
 fn col_toggle(ui: &mut Ui, label: &str, val: &mut bool) {
     ui.horizontal(|ui| {
         pill_toggle(ui, val);
-        ui.label(RichText::new(label).size(12.5).color(TEXT_PRIMARY));
+        ui.label(RichText::new(label).size(FONT_H2).color(TEXT_PRIMARY));
     });
 }

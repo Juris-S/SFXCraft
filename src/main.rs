@@ -128,6 +128,10 @@ fn main() -> eframe::Result<()> {
         viewport,
         ..Default::default()
     };
+    #[cfg(target_os = "windows")]
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        native_options.wgpu_options.supported_backends = wgpu::Backends::DX12;
+    }
 
     #[cfg(target_os = "macos")]
     if is_shot {

@@ -3114,13 +3114,16 @@ dependencies = [
 name = "sfxcraft-audio"
 version = "0.1.0"
 dependencies = [
+ "claxon",
  "cpal",
  "hound",
+ "lewton",
  "rayon",
  "rodio",
  "serde",
  "sfxcraft-core",
  "sfxcraft-dsp",
+ "symphonia",
  "walkdir",
 ]
 

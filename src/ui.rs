@@ -81,7 +81,12 @@ impl SFXCraftApp {
             PersistedState::default()
         };
 
-        let mut sounds = build_demo_library();
+        // Demo sounds are the empty state; real folders replace them entirely.
+        let mut sounds = if persisted.local_folders.is_empty() {
+            build_demo_library()
+        } else {
+            Vec::new()
+        };
         for folder in &persisted.local_folders {
             if folder.exists() {
                 sounds.extend(scan_local_folder(folder));
@@ -331,6 +336,10 @@ impl SFXCraftApp {
                 }
                 self.sounds.extend(scanned);
                 self.local_folders.push(folder);
+                // First real folder: drop the demo pack from the live list.
+                if self.local_folders.len() == 1 {
+                    self.sounds.retain(|s| s.is_local_disk);
+                }
                 self.save_state();
                 self.set_toast(format!("Added folder with {} audio files", count), now);
             } else {
@@ -531,15 +540,15 @@ impl SFXCraftApp {
         style.visuals.extreme_bg_color = BG_SIDEBAR;
         style.visuals.faint_bg_color = Color32::from_rgb(31, 31, 34);
         style.visuals.selection.bg_fill = ACCENT_BLUE;
-        style.visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        style.visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
         style.visuals.widgets.noninteractive.bg_fill = BG_CARD;
         style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(44, 44, 48);
-        style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT_PRIMARY);
+        style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
         style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 56, 62);
-        style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
         style.visuals.widgets.active.bg_fill = ACCENT_BLUE;
-        style.visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE);
+        style.visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
         style.visuals.widgets.inactive.rounding = Rounding::same(4.0);
         style.visuals.widgets.hovered.rounding = Rounding::same(4.0);
         style.visuals.widgets.active.rounding = Rounding::same(4.0);
@@ -638,7 +647,7 @@ impl SFXCraftApp {
                 Frame::none()
                     .fill(Color32::from_rgb(28, 28, 30))
                     .inner_margin(Margin::symmetric(10.0, 6.0))
-                    .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
             )
             .show(ctx, |ui| {
                 self.render_search_and_tabs(ui, now);
@@ -655,7 +664,7 @@ impl SFXCraftApp {
                     Frame::none()
                         .fill(BG_PLAYER)
                         .inner_margin(Margin::symmetric(12.0, 8.0))
-                        .stroke(Stroke::new(1.0, BORDER_SUBTLE)),
+                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
                 )
                 .show(ctx, |ui| {
                     self.render_waveform_player(ui, now);
@@ -672,7 +681,7 @@ impl SFXCraftApp {
                 Frame::none()
                     .fill(BG_SIDEBAR)
                     .inner_margin(Margin::symmetric(10.0, 8.0))
-                    .stroke(Stroke::new(1.0, Color32::from_rgb(30, 30, 32))),
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(30, 30, 32))),
             )
             .show(ctx, |ui| {
                 let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
@@ -716,7 +725,7 @@ impl SFXCraftApp {
                         Frame::none()
                             .fill(Color32::from_rgb(38, 42, 52))
                             .rounding(Rounding::same(6.0))
-                            .stroke(Stroke::new(1.0, ACCENT_BLUE))
+                            .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
                             .inner_margin(Margin::symmetric(12.0, 7.0))
                             .show(ui, |ui| {
                                 ui.label(RichText::new(msg).color(Color32::WHITE).size(12.5));
@@ -828,7 +837,11 @@ impl SFXCraftApp {
             ui.menu_button(RichText::new("Database").size(12.0).color(TEXT_SECONDARY), |ui| {
                 if ui.button("Rescan Local Folders").clicked() {
                     ui.close_menu();
-                    self.sounds = build_demo_library();
+                    self.sounds = if self.local_folders.is_empty() {
+                        build_demo_library()
+                    } else {
+                        Vec::new()
+                    };
                     for f in &self.local_folders {
                         if f.exists() {
                             self.sounds.extend(scan_local_folder(f));
@@ -1677,7 +1690,7 @@ impl SFXCraftApp {
 
         // Background
         painter.rect_filled(rect, 4.0, Color32::from_rgb(15, 16, 19));
-        painter.rect_stroke(rect, 4.0, Stroke::new(1.0, Color32::from_rgb(38, 40, 46)));
+        painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)));
 
         // Spectrogram overlay (behind waveform)
         if self.settings.show_spectrogram {
@@ -1713,7 +1726,7 @@ impl SFXCraftApp {
         let mid_y = rect.center().y;
         painter.line_segment(
             [Pos2::new(rect.left(), mid_y), Pos2::new(rect.right(), mid_y)],
-            Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
         );
 
         // Waveform bars
@@ -1744,7 +1757,7 @@ impl SFXCraftApp {
                     let tx = rect.left() + wf.first_transient_norm * rect.width();
                     painter.line_segment(
                         [Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())],
-                        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 195, 65, 130)),
+                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 195, 65, 130)),
                     );
                 }
             }
@@ -1758,11 +1771,11 @@ impl SFXCraftApp {
             painter.rect_filled(sel_rect, 0.0, Color32::from_rgba_unmultiplied(10, 132, 255, 36));
             painter.line_segment(
                 [Pos2::new(sx0, rect.top()), Pos2::new(sx0, rect.bottom())],
-                Stroke::new(2.0, ACCENT_BLUE),
+                Stroke::new(2.0_f32, ACCENT_BLUE),
             );
             painter.line_segment(
                 [Pos2::new(sx1, rect.top()), Pos2::new(sx1, rect.bottom())],
-                Stroke::new(2.0, ACCENT_BLUE),
+                Stroke::new(2.0_f32, ACCENT_BLUE),
             );
         }
 
@@ -1770,7 +1783,7 @@ impl SFXCraftApp {
         let px = rect.left() + self.audio.current_playhead_norm.clamp(0.0, 1.0) * rect.width();
         painter.line_segment(
             [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
-            Stroke::new(1.8, Color32::WHITE),
+            Stroke::new(1.8_f32, Color32::WHITE),
         );
 
         // Waveform mouse interaction: click to seek, drag to select region, double-click to clear trim
@@ -2263,7 +2276,7 @@ impl SFXCraftApp {
                             ui.painter().circle_stroke(
                                 r.center(),
                                 11.5,
-                                Stroke::new(2.0, Color32::WHITE),
+                                Stroke::new(2.0_f32, Color32::WHITE),
                             );
                         }
                         if resp.clicked() {
@@ -2381,7 +2394,7 @@ fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool
         p.rect_filled(sq, 10.0, badge_color);
     }
 
-    let stroke = Stroke::new(2.0, Color32::from_rgb(230, 230, 234));
+    let stroke = Stroke::new(2.0_f32, Color32::from_rgb(230, 230, 234));
     match icon {
         "star" => {
             let mut pts = Vec::with_capacity(10);
@@ -2468,9 +2481,9 @@ fn curated_card(ui: &mut Ui, c: &CuratedCollection) -> bool {
     let cb = Color32::from_rgb(c.color_b[0], c.color_b[1], c.color_b[2]);
     p.circle_filled(center, 54.0, cb);
     p.circle_filled(Pos2::new(center.x - 10.0, center.y - 12.0), 40.0, ca);
-    p.circle_stroke(center, 54.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
+    p.circle_stroke(center, 54.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
 
-    let stroke = Stroke::new(2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
+    let stroke = Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
     match c.motif {
         "waves" => {
             for dy in [-8.0, 4.0, 16.0] {
@@ -2539,7 +2552,7 @@ fn settings_header(ui: &mut Ui, title: &str) {
         let y = rect.center().y + 4.0;
         ui.painter().line_segment(
             [Pos2::new(rect.left() + 4.0, y), Pos2::new(rect.right(), y)],
-            Stroke::new(1.0, ACCENT_BLUE),
+            Stroke::new(1.0_f32, ACCENT_BLUE),
         );
     });
     ui.add_space(10.0);

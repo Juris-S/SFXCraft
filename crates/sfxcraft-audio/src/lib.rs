@@ -112,14 +112,34 @@ pub fn scan_installed_plugins() -> Vec<DiscoveredPlugin> {
         let mut dirs: Vec<(PathBuf, PluginFormat, &str)> = Vec::new();
         #[cfg(target_os = "windows")]
         {
-            dirs.push((PathBuf::from(r"C:\Program Files\Common Files\CLAP"), PluginFormat::Clap, "clap"));
-            dirs.push((PathBuf::from(r"C:\Program Files\Common Files\VST3"), PluginFormat::Vst3, "vst3"));
+            dirs.push((
+                PathBuf::from(r"C:\Program Files\Common Files\CLAP"),
+                PluginFormat::Clap,
+                "clap",
+            ));
+            dirs.push((
+                PathBuf::from(r"C:\Program Files\Common Files\VST3"),
+                PluginFormat::Vst3,
+                "vst3",
+            ));
         }
         #[cfg(target_os = "macos")]
         {
-            dirs.push((PathBuf::from("/Library/Audio/Plug-Ins/CLAP"), PluginFormat::Clap, "clap"));
-            dirs.push((PathBuf::from("/Library/Audio/Plug-Ins/VST3"), PluginFormat::Vst3, "vst3"));
-            dirs.push((PathBuf::from("/Library/Audio/Plug-Ins/Components"), PluginFormat::AudioUnit, "component"));
+            dirs.push((
+                PathBuf::from("/Library/Audio/Plug-Ins/CLAP"),
+                PluginFormat::Clap,
+                "clap",
+            ));
+            dirs.push((
+                PathBuf::from("/Library/Audio/Plug-Ins/VST3"),
+                PluginFormat::Vst3,
+                "vst3",
+            ));
+            dirs.push((
+                PathBuf::from("/Library/Audio/Plug-Ins/Components"),
+                PluginFormat::AudioUnit,
+                "component",
+            ));
         }
         #[cfg(target_os = "linux")]
         {
@@ -131,9 +151,17 @@ pub fn scan_installed_plugins() -> Vec<DiscoveredPlugin> {
             if !dir.exists() {
                 continue;
             }
-            for entry in walkdir::WalkDir::new(&dir).max_depth(2).into_iter().flatten() {
+            for entry in walkdir::WalkDir::new(&dir)
+                .max_depth(2)
+                .into_iter()
+                .flatten()
+            {
                 let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case(ext)).unwrap_or(false) {
+                if p.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case(ext))
+                    .unwrap_or(false)
+                {
                     let name = p
                         .file_stem()
                         .and_then(|s| s.to_str())
@@ -180,7 +208,12 @@ mod native_engine {
         let reader = hound::WavReader::open(path).ok()?;
         let spec = reader.spec();
         let duration = reader.duration() as f32 / spec.sample_rate.max(1) as f32;
-        Some((duration, spec.sample_rate, spec.bits_per_sample, spec.channels))
+        Some((
+            duration,
+            spec.sample_rate,
+            spec.bits_per_sample,
+            spec.channels,
+        ))
     }
 
     fn probe_flac(path: &Path) -> Option<(f32, u32, u16, u16)> {
@@ -207,7 +240,12 @@ mod native_engine {
         let mut hint = Hint::new();
         hint.with_extension("mp3");
         let probed = symphonia::default::get_probe()
-            .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+            .format(
+                &hint,
+                mss,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
             .ok()?;
         let params = &probed.format.default_track()?.codec_params;
         let sample_rate = params.sample_rate?;
@@ -222,7 +260,8 @@ mod native_engine {
 
     fn probe_ogg(path: &Path) -> Option<(f32, u32, u16, u16)> {
         let reader =
-            lewton::inside_ogg::OggStreamReader::new(BufReader::new(File::open(path).ok()?)).ok()?;
+            lewton::inside_ogg::OggStreamReader::new(BufReader::new(File::open(path).ok()?))
+                .ok()?;
         let sample_rate = reader.ident_hdr.audio_sample_rate;
         let channels = reader.ident_hdr.audio_channels;
         // shortcut: reads the last Ogg page granule, so chained streams report only their last stream
@@ -430,7 +469,8 @@ mod native_engine {
         let Some(path) = &item.file_path else {
             return Err("Sound has no file path or synthesizer source".to_string());
         };
-        let file = File::open(path).map_err(|e| format!("Failed to open {}: {}", path.display(), e))?;
+        let file =
+            File::open(path).map_err(|e| format!("Failed to open {}: {}", path.display(), e))?;
         let decoder = Decoder::new(BufReader::new(file))
             .map_err(|e| format!("Failed to decode {}: {}", path.display(), e))?;
         let sample_rate = decoder.sample_rate();
@@ -459,7 +499,12 @@ mod native_engine {
             .filter(|p| {
                 p.extension()
                     .and_then(|e| e.to_str())
-                    .map(|e| matches!(e.to_ascii_lowercase().as_str(), "wav" | "ogg" | "mp3" | "flac"))
+                    .map(|e| {
+                        matches!(
+                            e.to_ascii_lowercase().as_str(),
+                            "wav" | "ogg" | "mp3" | "flac"
+                        )
+                    })
                     .unwrap_or(false)
             })
             .collect();
@@ -495,8 +540,7 @@ mod native_engine {
                     .unwrap_or("Local")
                     .to_string();
 
-                let (dur, sr, bd, ch) =
-                    probe_audio_file(path, &ext).unwrap_or((2.0, 44100, 16, 2));
+                let (dur, sr, bd, ch) = probe_audio_file(path, &ext).unwrap_or((2.0, 44100, 16, 2));
 
                 SoundItem {
                     id: format!("file:{}", path.display()),

@@ -462,7 +462,9 @@ pub fn curated_collections() -> Vec<CuratedCollection> {
         CuratedCollection {
             id: "fight",
             name: "Fight & Combat",
-            keywords: &["dagger", "sword", "punch", "shield", "impact", "weapon", "swing"],
+            keywords: &[
+                "dagger", "sword", "punch", "shield", "impact", "weapon", "swing",
+            ],
             color_a: [198, 72, 62],
             color_b: [86, 24, 28],
             motif: "slash",
@@ -600,64 +602,376 @@ pub fn build_demo_library() -> Vec<SoundItem> {
     };
 
     for i in 1..=6u8 {
-        add(&format!("demo:ui_btn_{i}"), &format!("Button_Pressed_{i:02}"), SynthKind::UiButton(i), 0.38, 48000, 24, 1, "UI & Interface Essentials", "Actions", "Designed, UI, Interface, Click, Button, Menu", "Actions", "UIClk");
+        add(
+            &format!("demo:ui_btn_{i}"),
+            &format!("Button_Pressed_{i:02}"),
+            SynthKind::UiButton(i),
+            0.38,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Actions",
+            "Designed, UI, Interface, Click, Button, Menu",
+            "Actions",
+            "UIClk",
+        );
     }
     for i in 1..=4u8 {
-        add(&format!("demo:ui_cancel_{i}"), &format!("Cancel_{i:02}"), SynthKind::UiCancel(i), 0.42, 48000, 24, 1, "UI & Interface Essentials", "Actions", "Designed, UI, Back, Dismiss, Negative", "Actions", "UIBack");
+        add(
+            &format!("demo:ui_cancel_{i}"),
+            &format!("Cancel_{i:02}"),
+            SynthKind::UiCancel(i),
+            0.42,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Actions",
+            "Designed, UI, Back, Dismiss, Negative",
+            "Actions",
+            "UIBack",
+        );
     }
     for i in 1..=4u8 {
-        add(&format!("demo:ui_click_{i}"), &format!("Clicked_In_{i:02}"), SynthKind::UiClick(i), 0.24, 48000, 24, 1, "UI & Interface Essentials", "Actions", "Designed, UI, Tactile, Tick, Crisp", "Actions", "UIClk");
+        add(
+            &format!("demo:ui_click_{i}"),
+            &format!("Clicked_In_{i:02}"),
+            SynthKind::UiClick(i),
+            0.24,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Actions",
+            "Designed, UI, Tactile, Tick, Crisp",
+            "Actions",
+            "UIClk",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:ui_toggle_{i}"), &format!("Switch_Toggle_{i:02}"), SynthKind::UiToggle(i), 0.28, 48000, 24, 1, "UI & Interface Essentials", "Menus", "Designed, UI, Switch, Toggle, State", "Menus", "UISwtch");
+        add(
+            &format!("demo:ui_toggle_{i}"),
+            &format!("Switch_Toggle_{i:02}"),
+            SynthKind::UiToggle(i),
+            0.28,
+            48000,
+            24,
+            1,
+            "UI & Interface Essentials",
+            "Menus",
+            "Designed, UI, Switch, Toggle, State",
+            "Menus",
+            "UISwtch",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:coin_{i}"), &format!("Coin_Collect_{i:02}"), SynthKind::CoinPickup(i), 0.65, 44100, 16, 2, "UI & Interface Essentials", "Currency", "Designed, Loot, Coin, Reward, Bright, Chime", "Currency", "UIRewd");
+        add(
+            &format!("demo:coin_{i}"),
+            &format!("Coin_Collect_{i:02}"),
+            SynthKind::CoinPickup(i),
+            0.65,
+            44100,
+            16,
+            2,
+            "UI & Interface Essentials",
+            "Currency",
+            "Designed, Loot, Coin, Reward, Bright, Chime",
+            "Currency",
+            "UIRewd",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:purchase_{i}"), &format!("Item_Purchase_{i:02}"), SynthKind::PurchaseChime(i), 0.95, 44100, 16, 2, "UI & Interface Essentials", "Currency", "Designed, Shop, Purchase, Positive, Melodic", "Currency", "UIRewd");
+        add(
+            &format!("demo:purchase_{i}"),
+            &format!("Item_Purchase_{i:02}"),
+            SynthKind::PurchaseChime(i),
+            0.95,
+            44100,
+            16,
+            2,
+            "UI & Interface Essentials",
+            "Currency",
+            "Designed, Shop, Purchase, Positive, Melodic",
+            "Currency",
+            "UIRewd",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:alert_{i}"), &format!("Notification_Ping_{i:02}"), SynthKind::AlertPing(i), 0.75, 48000, 24, 2, "UI & Interface Essentials", "Notifications", "Designed, Alert, Notification, Bell, Clean", "Notifications", "UIAlrt");
+        add(
+            &format!("demo:alert_{i}"),
+            &format!("Notification_Ping_{i:02}"),
+            SynthKind::AlertPing(i),
+            0.75,
+            48000,
+            24,
+            2,
+            "UI & Interface Essentials",
+            "Notifications",
+            "Designed, Alert, Notification, Bell, Clean",
+            "Notifications",
+            "UIAlrt",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:level_{i}"), &format!("Powerup_Upgrade_{i:02}"), SynthKind::LevelUp(i), 1.45, 48000, 24, 2, "UI & Interface Essentials", "Notifications", "Designed, Jingle, Level Up, Victory, Reward", "Notifications", "UIRewd");
+        add(
+            &format!("demo:level_{i}"),
+            &format!("Powerup_Upgrade_{i:02}"),
+            SynthKind::LevelUp(i),
+            1.45,
+            48000,
+            24,
+            2,
+            "UI & Interface Essentials",
+            "Notifications",
+            "Designed, Jingle, Level Up, Victory, Reward",
+            "Notifications",
+            "UIRewd",
+        );
     }
     for i in 1..=4u8 {
-        add(&format!("demo:dagger_{i}"), &format!("Dagger_Swing_{i:02}"), SynthKind::DaggerSwing(i), 0.48, 48000, 24, 2, "Combat & Weapon Foley", "Blades", "Weapon, Dagger, Whoosh, Swing, Fast, Combat", "Blades", "WEAPSwsh");
+        add(
+            &format!("demo:dagger_{i}"),
+            &format!("Dagger_Swing_{i:02}"),
+            SynthKind::DaggerSwing(i),
+            0.48,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Blades",
+            "Weapon, Dagger, Whoosh, Swing, Fast, Combat",
+            "Blades",
+            "WEAPSwsh",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:sword_{i}"), &format!("Sword_Unsheathe_{i:02}"), SynthKind::SwordUnsheathe(i), 0.92, 48000, 24, 2, "Combat & Weapon Foley", "Blades", "Weapon, Metal, Blade, Draw, Ring, Fantasy", "Blades", "WEAPSwrd");
+        add(
+            &format!("demo:sword_{i}"),
+            &format!("Sword_Unsheathe_{i:02}"),
+            SynthKind::SwordUnsheathe(i),
+            0.92,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Blades",
+            "Weapon, Metal, Blade, Draw, Ring, Fantasy",
+            "Blades",
+            "WEAPSwrd",
+        );
     }
     for i in 1..=3u8 {
-        add(&format!("demo:punch_{i}"), &format!("Heavy_Punch_{i:02}"), SynthKind::HeavyPunch(i), 0.55, 48000, 24, 2, "Combat & Weapon Foley", "Impacts", "Fight, Impact, Punch, Hit, Body, Thump", "Impacts", "FGHTImpt");
+        add(
+            &format!("demo:punch_{i}"),
+            &format!("Heavy_Punch_{i:02}"),
+            SynthKind::HeavyPunch(i),
+            0.55,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Impacts",
+            "Fight, Impact, Punch, Hit, Body, Thump",
+            "Impacts",
+            "FGHTImpt",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:shield_{i}"), &format!("Shield_Block_{i:02}"), SynthKind::ShieldBlock(i), 0.72, 48000, 24, 2, "Combat & Weapon Foley", "Impacts", "Fight, Armor, Metal, Clang, Parry, Defend", "Impacts", "METLImpt");
+        add(
+            &format!("demo:shield_{i}"),
+            &format!("Shield_Block_{i:02}"),
+            SynthKind::ShieldBlock(i),
+            0.72,
+            48000,
+            24,
+            2,
+            "Combat & Weapon Foley",
+            "Impacts",
+            "Fight, Armor, Metal, Clang, Parry, Defend",
+            "Impacts",
+            "METLImpt",
+        );
     }
-    add("demo:rain_1", "Rain_Steady_Loop", SynthKind::RainLoop, 2.4, 48000, 24, 2, "Environment & Ambience", "Nature", "Weather, Rain, Water, Ambience, Loop, Calm", "Nature", "RAINLght");
-    add("demo:wind_1", "Mountain_Wind_Gust", SynthKind::WindGust, 2.2, 48000, 24, 2, "Environment & Ambience", "Nature", "Weather, Wind, Gust, Air, Outdoor, Cold", "Nature", "WINDGust");
-    add("demo:birds_1", "Forest_Morning_Birds", SynthKind::ForestBirds, 2.1, 48000, 24, 2, "Environment & Ambience", "Nature", "Forest, Birds, Chirp, Woodland, Nature, Day", "Nature", "AMBForst");
-    add("demo:ocean_1", "Ocean_Waves_Shore", SynthKind::OceanWaves, 2.6, 48000, 24, 2, "Environment & Ambience", "Nature", "Sea, Ocean, Waves, Beach, Water, Surf", "Nature", "WATROcn");
-    add("demo:city_1", "City_Night_Hum", SynthKind::CityHum, 2.2, 48000, 24, 2, "Environment & Ambience", "Urban", "City, Night, Urban, Distant, Traffic, Drone", "Urban", "AMBCity");
-    add("demo:subway_1", "Subway_Tunnel_Rumble", SynthKind::SubwayRumble, 2.4, 48000, 24, 2, "Environment & Ambience", "Urban", "Urban, Underground, Rumble, Low, Train, Dark", "Urban", "AMBSubw");
+    add(
+        "demo:rain_1",
+        "Rain_Steady_Loop",
+        SynthKind::RainLoop,
+        2.4,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Weather, Rain, Water, Ambience, Loop, Calm",
+        "Nature",
+        "RAINLght",
+    );
+    add(
+        "demo:wind_1",
+        "Mountain_Wind_Gust",
+        SynthKind::WindGust,
+        2.2,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Weather, Wind, Gust, Air, Outdoor, Cold",
+        "Nature",
+        "WINDGust",
+    );
+    add(
+        "demo:birds_1",
+        "Forest_Morning_Birds",
+        SynthKind::ForestBirds,
+        2.1,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Forest, Birds, Chirp, Woodland, Nature, Day",
+        "Nature",
+        "AMBForst",
+    );
+    add(
+        "demo:ocean_1",
+        "Ocean_Waves_Shore",
+        SynthKind::OceanWaves,
+        2.6,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Nature",
+        "Sea, Ocean, Waves, Beach, Water, Surf",
+        "Nature",
+        "WATROcn",
+    );
+    add(
+        "demo:city_1",
+        "City_Night_Hum",
+        SynthKind::CityHum,
+        2.2,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Urban",
+        "City, Night, Urban, Distant, Traffic, Drone",
+        "Urban",
+        "AMBCity",
+    );
+    add(
+        "demo:subway_1",
+        "Subway_Tunnel_Rumble",
+        SynthKind::SubwayRumble,
+        2.4,
+        48000,
+        24,
+        2,
+        "Environment & Ambience",
+        "Urban",
+        "Urban, Underground, Rumble, Low, Train, Dark",
+        "Urban",
+        "AMBSubw",
+    );
     for i in 1..=3u8 {
-        add(&format!("demo:plasma_{i}"), &format!("Plasma_Pulse_{i:02}"), SynthKind::PlasmaPulse(i), 0.62, 48000, 24, 2, "Sci-Fi & Tech", "Lasers", "Sci-Fi, Laser, Energy, Blaster, Pulse, Zap", "Lasers", "SCIFWeap");
+        add(
+            &format!("demo:plasma_{i}"),
+            &format!("Plasma_Pulse_{i:02}"),
+            SynthKind::PlasmaPulse(i),
+            0.62,
+            48000,
+            24,
+            2,
+            "Sci-Fi & Tech",
+            "Lasers",
+            "Sci-Fi, Laser, Energy, Blaster, Pulse, Zap",
+            "Lasers",
+            "SCIFWeap",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:holo_{i}"), &format!("Holo_Panel_Open_{i:02}"), SynthKind::HoloOpen(i), 0.85, 48000, 24, 2, "Sci-Fi & Tech", "Interface", "Sci-Fi, Hologram, Tech, UI, Futuristic, Sweep", "Interface", "SCIFUi");
+        add(
+            &format!("demo:holo_{i}"),
+            &format!("Holo_Panel_Open_{i:02}"),
+            SynthKind::HoloOpen(i),
+            0.85,
+            48000,
+            24,
+            2,
+            "Sci-Fi & Tech",
+            "Interface",
+            "Sci-Fi, Hologram, Tech, UI, Futuristic, Sweep",
+            "Interface",
+            "SCIFUi",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:warp_{i}"), &format!("Warp_Core_Charge_{i:02}"), SynthKind::WarpCharge(i), 1.55, 48000, 24, 2, "Sci-Fi & Tech", "Engines", "Sci-Fi, Engine, Charge, Riser, Power, Space", "Engines", "SCIFVeh");
+        add(
+            &format!("demo:warp_{i}"),
+            &format!("Warp_Core_Charge_{i:02}"),
+            SynthKind::WarpCharge(i),
+            1.55,
+            48000,
+            24,
+            2,
+            "Sci-Fi & Tech",
+            "Engines",
+            "Sci-Fi, Engine, Charge, Riser, Power, Space",
+            "Engines",
+            "SCIFVeh",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:heal_{i}"), &format!("Revive_Heal_Shimmer_{i:02}"), SynthKind::HealShimmer(i), 1.35, 48000, 24, 2, "Magic & Fantasy", "Spells", "Magic, Heal, Revive, Sparkle, Fantasy, Buff", "Spells", "MAGCSpll");
+        add(
+            &format!("demo:heal_{i}"),
+            &format!("Revive_Heal_Shimmer_{i:02}"),
+            SynthKind::HealShimmer(i),
+            1.35,
+            48000,
+            24,
+            2,
+            "Magic & Fantasy",
+            "Spells",
+            "Magic, Heal, Revive, Sparkle, Fantasy, Buff",
+            "Spells",
+            "MAGCSpll",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:fire_{i}"), &format!("Fireball_Cast_{i:02}"), SynthKind::FireballCast(i), 1.15, 48000, 24, 2, "Magic & Fantasy", "Spells", "Magic, Fire, Flame, Whoosh, Cast, Fantasy", "Spells", "FIREWhsh");
+        add(
+            &format!("demo:fire_{i}"),
+            &format!("Fireball_Cast_{i:02}"),
+            SynthKind::FireballCast(i),
+            1.15,
+            48000,
+            24,
+            2,
+            "Magic & Fantasy",
+            "Spells",
+            "Magic, Fire, Flame, Whoosh, Cast, Fantasy",
+            "Spells",
+            "FIREWhsh",
+        );
     }
     for i in 1..=2u8 {
-        add(&format!("demo:potion_{i}"), &format!("Drink_Potion_{i:02}"), SynthKind::PotionDrink(i), 0.95, 44100, 16, 2, "Magic & Fantasy", "Items", "Fantasy, Potion, Liquid, Gulp, Drink, Bubble", "Items", "LIQDPour");
+        add(
+            &format!("demo:potion_{i}"),
+            &format!("Drink_Potion_{i:02}"),
+            SynthKind::PotionDrink(i),
+            0.95,
+            44100,
+            16,
+            2,
+            "Magic & Fantasy",
+            "Items",
+            "Fantasy, Potion, Liquid, Gulp, Drink, Bubble",
+            "Items",
+            "LIQDPour",
+        );
     }
 
     items

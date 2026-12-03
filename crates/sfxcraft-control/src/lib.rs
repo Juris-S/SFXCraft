@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sfxcraft_audio::{enumerate_output_devices, platform_audio_backend_name, scan_installed_plugins};
+use sfxcraft_audio::{
+    enumerate_output_devices, platform_audio_backend_name, scan_installed_plugins,
+};
 use sfxcraft_core::{build_demo_library, default_collections, search_sounds_parallel};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -99,7 +101,11 @@ pub fn handle_control_request(req: ControlRequest) -> ControlResponse {
             result: json!(default_collections()),
         },
         "search" => {
-            let query = req.params.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let query = req
+                .params
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let matches: Vec<_> = search_sounds_parallel(&sounds, query)
                 .into_iter()
                 .map(|i| {

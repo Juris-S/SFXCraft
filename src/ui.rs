@@ -10,17 +10,37 @@ use sfxcraft_dsp::{export_wav, DecodedAudio, MidiNoteEvent, WaveformData};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+mod tabs_bar;
+
 // Palette and metrics from the reference app's global stylesheet (styleSheetHardcodedModern,
 // decompiled; selector cited per token). Interaction states there are white-alpha overlays;
 // opaque tokens are the overlay composited over the noted surface, never invented.
 pub const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 16, 16); // #101010 SideBar, UCSCategoryBrowserWidget, FileMetaDataUI
-#[allow(dead_code)] // tabs bar token, adoption pending milestone 13
-pub const BG_TOPBAR: Color32 = Color32::from_rgb(33, 33, 33); // TabsBackground rgba(255,255,255,0.04) over #181818
 pub const MENU_BAR_BG: Color32 = Color32::from_rgb(26, 26, 26); // QMenuBar background rgb(26,26,26)
 pub const BG_MAIN: Color32 = Color32::from_rgb(24, 24, 24); // #181818 PageScrollArea
 pub const BG_CARD: Color32 = Color32::from_rgb(32, 32, 32); // #202020 QHeaderView::section
 pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(50, 50, 50); // item:hover 0.08 white over #202020
 pub const BG_PILL_ACTIVE: Color32 = Color32::from_rgb(68, 68, 68); // #444444 TabButton#vertical:checked
+pub const BG_VERTICAL_TAB: Color32 = Color32::from_rgb(40, 40, 40); // #282828 TabButton#vertical
+pub const BG_VERTICAL_TAB_HOVER: Color32 = Color32::from_rgb(50, 50, 50); // #323232 TabButton#vertical:hover
+
+// White-alpha overlay scale (STYLEGUIDE.md), premultiplied so it blends in sRGB space.
+// egui's Color32::from_white_alpha converts through linear space and renders too bright.
+pub const OVERLAY_08: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20); // new-tab, tab-scroll, tab base
+pub const OVERLAY_12: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31); // tab hover
+pub const OVERLAY_16: Color32 = Color32::from_rgba_premultiplied(41, 41, 41, 41); // active tab
+
+// Tabs bar metrics (tabsUI.py:33-47, 105).
+pub const TAB_W: f32 = 142.0; // TAB_WIDTH
+pub const TAB_H: f32 = 32.0; // TabButton fixed height, TabsBackground fixed height
+pub const TAB_GAP: f32 = 4.0; // tabs row spacing
+pub const TAB_PAD_X: f32 = 12.0; // label inset
+pub const TAB_ICON_BTN: f32 = 32.0; // square strip buttons (scroll, dropdown, add)
+pub const TAB_CLOSE_BTN: f32 = 16.0; // hover remove button
+pub const TABS_MAX: usize = 12; // MaxTabs
+pub const TABS_STRIP_MAX_W: f32 = 700.0; // TABS_MAX_WIDTH
+pub const TABS_DROPDOWN_W: f32 = 180.0; // vertical tab list width
+pub const RADIUS: f32 = 4.0; // standard radius
 pub const BG_PLAYER: Color32 = Color32::from_rgb(0, 0, 0); // audioEditorView, waveformView: black
 
 // Pending adoption by the parity audit matrix; values cited, never invented.
@@ -770,7 +790,7 @@ impl SFXCraftApp {
             .exact_height(42.0)
             .frame(
                 Frame::none()
-                    .fill(Color32::from_rgb(28, 28, 30))
+                    .fill(BG_MAIN)
                     .inner_margin(Margin::symmetric(10.0, 6.0))
                     .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
             )
@@ -1361,86 +1381,9 @@ impl SFXCraftApp {
 
             ui.add_space(6.0);
 
-            // Browser Tabs
-            let mut close_idx: Option<usize> = None;
-            let tab_count = self.tabs.len();
-            for i in 0..tab_count {
-                let is_active = i == self.active_tab;
-                let title = self.tabs[i].title.clone();
-                let bg = if is_active {
-                    Color32::from_rgb(76, 76, 80)
-                } else {
-                    Color32::from_rgb(40, 40, 44)
-                };
-                Frame::none()
-                    .fill(bg)
-                    .rounding(Rounding::same(4.0))
-                    .inner_margin(Margin::symmetric(12.0, 5.0))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            let lbl = ui.add(
-                                egui::Button::new(
-                                    RichText::new(&title)
-                                        .color(if is_active {
-                                            Color32::WHITE
-                                        } else {
-                                            TEXT_SECONDARY
-                                        })
-                                        .size(FONT_H2),
-                                )
-                                .frame(false),
-                            );
-                            if lbl.clicked() {
-                                self.active_tab = i;
-                            }
-                            if tab_count > 1
-                                && ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("×").color(TEXT_MUTED).size(FONT_BODY),
-                                        )
-                                        .frame(false),
-                                    )
-                                    .clicked()
-                            {
-                                close_idx = Some(i);
-                            }
-                        });
-                    });
-            }
-            if let Some(ci) = close_idx {
-                self.tabs.remove(ci);
-                if self.active_tab >= self.tabs.len() {
-                    self.active_tab = self.tabs.len().saturating_sub(1);
-                }
-            }
-
-            // Open new tab: framed like a tab so it reaches the full tab height.
-            let mut open_new = false;
-            Frame::none()
-                .fill(Color32::from_rgb(40, 40, 44))
-                .rounding(Rounding::same(4.0))
-                .inner_margin(Margin::symmetric(12.0, 5.0))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text("Open new tab")
-                            .clicked()
-                        {
-                            open_new = true;
-                        }
-                    });
-                });
-            if open_new {
-                self.open_new_tab(ViewKind::Home, "Home");
-            }
+            // Browser tabs strip (src/ui/tabs_bar.rs); leave room for the utility buttons.
+            let strip_room = (ui.available_width() - 80.0).max(0.0);
+            self.render_tabs_strip(ui, strip_room, _now);
 
             // Right-aligned utility buttons
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

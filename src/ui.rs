@@ -82,6 +82,35 @@ pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(70, 70, 70); // GridLines="
 // Spec typography scale. egui points are 1:1 with reference px: egui scales
 // points by pixels_per_point (OS dpi), the same factor Qt applies to QSS px
 // (styleSheetHardcodedModern.py:64), so the px values are used verbatim.
+/// File list geometry: menu zone 0..18, star zone 18..48 (fileListView.py:54-57).
+const FL_MENU_END: f32 = 18.0;
+const FL_STAR_START: f32 = 18.0;
+const FL_STAR_END: f32 = 48.0;
+const FL_ZONE_W: f32 = FL_STAR_END;
+const FL_HEADER_H: f32 = 24.0;
+/// Selected row background #0659C3.
+const FL_SELECTED_BG: Color32 = Color32::from_rgb(6, 89, 195);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RowAction {
+    ToggleStar,
+    Reveal,
+    BrowseFolder,
+    Unavailable,
+}
+
+fn file_column_sort(col: FileColumn) -> Option<SortColumn> {
+    match col {
+        FileColumn::Name => Some(SortColumn::Name),
+        FileColumn::Duration => Some(SortColumn::Duration),
+        FileColumn::Format => Some(SortColumn::Format),
+        FileColumn::Channels => Some(SortColumn::Channels),
+        FileColumn::Library => Some(SortColumn::Library),
+        FileColumn::Category => Some(SortColumn::Category),
+        _ => None,
+    }
+}
+
 pub const FONT_BODY: f32 = 12.0; // 12px global rule: body, labels, menu items
 pub const FONT_H2: f32 = 14.0; // 14px headers, alert rows
 pub const FONT_TITLE: f32 = 16.0; // 16px groupbox headings
@@ -415,10 +444,7 @@ impl SFXCraftApp {
                 .entry(s.pack_name.clone())
                 .or_insert(true);
         }
-        self.set_toast(
-            format!("Library synced: {} sounds", self.sounds.len()),
-            now,
-        );
+        self.set_toast(format!("Library synced: {} sounds", self.sounds.len()), now);
     }
 
     pub fn add_local_folder_dialog(&mut self, now: f64) {
@@ -2258,266 +2284,364 @@ impl SFXCraftApp {
 
         ui.add_space(8.0);
 
-        // Table Header
-        let cols = self.settings.columns.clone();
-        Frame::none()
-            .fill(Color32::from_rgba_unmultiplied(44, 44, 48, 120))
-            .rounding(Rounding::same(4.0))
-            .inner_margin(Margin::symmetric(8.0, 5.0))
+        let cols: Vec<FileColumn> = self.settings.columns.shown.clone();
+        let fs = self.settings.file_list_font_size.min(2) as usize;
+        let font_px = [12.0, 14.0, 16.0][fs];
+        let row_h = if fs == 0 { 18.0 } else { 30.0 };
+        let grid = self.settings.file_list_grid_lines;
+        let total_w = FL_ZONE_W + cols.iter().map(|c| c.default_width()).sum::<f32>();
+        let avail_w = ui.available_width();
+        let list_w = total_w.max(avail_w);
+
+        let mut clicked_sound: Option<String> = None;
+        let mut action: Option<(String, RowAction)> = None;
+        let mut sort_click: Option<SortColumn> = None;
+        let sort_col = self.sort_col;
+        let sort_asc = self.sort_asc;
+
+        egui::ScrollArea::horizontal()
+            .id_salt("file_list_h")
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_space(22.0); // star column
-                    if cols.name
-                        && header_btn(
-                            ui,
-                            "NAME",
-                            210.0,
-                            self.sort_col == SortColumn::Name,
-                            self.sort_asc,
-                        )
-                    {
-                        self.toggle_sort(SortColumn::Name);
+                ui.set_min_width(list_w);
+                ui.spacing_mut().item_spacing.y = 0.0;
+
+                // Header: #202020 sections, 10px text, radius 4 on the outer corners.
+                let (hrect, _) =
+                    ui.allocate_exact_size(Vec2::new(list_w, FL_HEADER_H), Sense::hover());
+                ui.painter()
+                    .rect_filled(hrect, Rounding::same(4.0), BG_CARD);
+                let mut x = hrect.left() + FL_ZONE_W;
+                for col in &cols {
+                    let cw = col.default_width();
+                    let r =
+                        Rect::from_min_size(Pos2::new(x, hrect.top()), Vec2::new(cw, FL_HEADER_H));
+                    x += cw;
+                    let sort = file_column_sort(*col);
+                    let resp =
+                        ui.interact(r, ui.id().with(("fl_hdr", col.label())), Sense::click());
+                    let active = sort.is_some() && sort == Some(sort_col);
+                    let colour = if active {
+                        Color32::WHITE
+                    } else if resp.hovered() {
+                        TEXT_SECONDARY
+                    } else {
+                        TEXT_MUTED
+                    };
+                    let arrow = if active {
+                        if sort_asc {
+                            "  ▲"
+                        } else {
+                            "  ▼"
+                        }
+                    } else {
+                        ""
+                    };
+                    ui.painter().with_clip_rect(r).text(
+                        Pos2::new(r.left() + 10.0, r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{}{}", col.label().to_uppercase(), arrow),
+                        FontId::proportional(FONT_SMALL),
+                        colour,
+                    );
+                    if resp.clicked() {
+                        sort_click = sort;
                     }
-                    if cols.duration
-                        && header_btn(
-                            ui,
-                            "⏱",
-                            52.0,
-                            self.sort_col == SortColumn::Duration,
-                            self.sort_asc,
-                        )
-                    {
-                        self.toggle_sort(SortColumn::Duration);
-                    }
-                    if cols.format
-                        && header_btn(
-                            ui,
-                            "FMT",
-                            58.0,
-                            self.sort_col == SortColumn::Format,
-                            self.sort_asc,
-                        )
-                    {
-                        self.toggle_sort(SortColumn::Format);
-                    }
-                    if cols.channels
-                        && header_btn(
-                            ui,
-                            "CH",
-                            36.0,
-                            self.sort_col == SortColumn::Channels,
-                            self.sort_asc,
-                        )
-                    {
-                        self.toggle_sort(SortColumn::Channels);
-                    }
-                    if cols.library
-                        && header_btn(
-                            ui,
-                            "LIBRARY",
-                            230.0,
-                            self.sort_col == SortColumn::Library,
-                            self.sort_asc,
-                        )
-                    {
-                        self.toggle_sort(SortColumn::Library);
-                    }
-                    if cols.description {
-                        left_cell(ui, 220.0, |ui| {
-                            ui.label(
-                                RichText::new("DESCRIPTION")
-                                    .size(FONT_SMALL)
-                                    .color(TEXT_MUTED),
+                }
+                ui.add_space(4.0);
+
+                let n = filtered.len();
+                egui::ScrollArea::vertical()
+                    .id_salt("file_list_v")
+                    .auto_shrink([false, false])
+                    .show_rows(ui, row_h, n, |ui, rows| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for row in rows {
+                            let s = &self.sounds[filtered[row]];
+                            let selected = self.selected_sound_id.as_deref() == Some(s.id.as_str());
+                            let starred = self.starred_ids.contains(&s.id);
+                            let (rect, resp) =
+                                ui.allocate_exact_size(Vec2::new(list_w, row_h), Sense::click());
+                            let popup_id = ui.id().with(("fl_popup", row));
+                            let menu_open = ui.memory(|m| m.is_popup_open(popup_id));
+                            let hovered = resp.hovered() || menu_open;
+                            let rounding = Rounding {
+                                nw: if row == 0 { 4.0 } else { 0.0 },
+                                ne: if row == 0 { 4.0 } else { 0.0 },
+                                sw: if row + 1 == n { 4.0 } else { 0.0 },
+                                se: if row + 1 == n { 4.0 } else { 0.0 },
+                            };
+                            let painter = ui.painter();
+                            if selected {
+                                painter.rect_filled(rect, rounding, FL_SELECTED_BG);
+                            } else if hovered {
+                                painter.rect_filled(
+                                    rect,
+                                    rounding,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                                );
+                            }
+                            let text_col = if selected {
+                                Color32::WHITE
+                            } else if hovered {
+                                TEXT_SECONDARY
+                            } else {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 153)
+                            };
+                            let grid_col = Color32::from_rgba_unmultiplied(255, 255, 255, 51);
+
+                            // Star zone (18..48) and menu zone (0..18).
+                            let menu_rect =
+                                Rect::from_min_size(rect.min, Vec2::new(FL_MENU_END, row_h));
+                            let star_rect = Rect::from_min_size(
+                                rect.min + Vec2::new(FL_STAR_START, 0.0),
+                                Vec2::new(FL_STAR_END - FL_STAR_START, row_h),
                             );
-                        });
-                    }
-                    if cols.category
-                        && header_btn(
-                            ui,
-                            "CATEGORY",
-                            96.0,
-                            self.sort_col == SortColumn::Category,
-                            self.sort_asc,
-                        )
-                    {
-                        self.toggle_sort(SortColumn::Category);
-                    }
-                    if cols.ucs_category {
-                        left_cell(ui, 74.0, |ui| {
-                            ui.label(RichText::new("UCS").size(FONT_SMALL).color(TEXT_MUTED));
-                        });
-                    }
-                });
+                            let menu_resp = ui.interact(
+                                menu_rect,
+                                ui.id().with(("fl_menu", row)),
+                                Sense::click(),
+                            );
+                            let star_resp = ui.interact(
+                                star_rect,
+                                ui.id().with(("fl_star", row)),
+                                Sense::click(),
+                            );
+                            let painter = ui.painter();
+                            if hovered || selected || menu_resp.has_focus() {
+                                let dot = if menu_resp.hovered() {
+                                    Color32::WHITE
+                                } else {
+                                    text_col
+                                };
+                                for dy in [-4.0_f32, 0.0, 4.0] {
+                                    painter.circle_filled(
+                                        menu_rect.center() + Vec2::new(0.0, dy),
+                                        1.2,
+                                        dot,
+                                    );
+                                }
+                            }
+                            if starred || hovered || selected {
+                                painter.text(
+                                    star_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    if starred { "★" } else { "☆" },
+                                    FontId::proportional(font_px + 2.0),
+                                    if starred {
+                                        Color32::from_rgb(245, 210, 80)
+                                    } else if star_resp.hovered() {
+                                        Color32::WHITE
+                                    } else {
+                                        text_col
+                                    },
+                                );
+                            }
+                            if star_resp.clicked() {
+                                action = Some((s.id.clone(), RowAction::ToggleStar));
+                            } else if resp.clicked() && !menu_resp.hovered() {
+                                clicked_sound = Some(s.id.clone());
+                            }
+
+                            let mut x = rect.left() + FL_ZONE_W;
+                            for col in &cols {
+                                let cw = col.default_width();
+                                let cell = Rect::from_min_size(
+                                    Pos2::new(x, rect.top()),
+                                    Vec2::new(cw, row_h),
+                                );
+                                x += cw;
+                                let txt = col.cell_text(s);
+                                if !txt.is_empty() {
+                                    ui.painter()
+                                        .with_clip_rect(
+                                            cell.shrink2(Vec2::new(0.0, 0.0)).intersect(rect),
+                                        )
+                                        .text(
+                                            Pos2::new(cell.left() + 7.0, cell.center().y),
+                                            egui::Align2::LEFT_CENTER,
+                                            txt,
+                                            FontId::proportional(font_px),
+                                            text_col,
+                                        );
+                                }
+                                if grid {
+                                    ui.painter().vline(
+                                        cell.right() - 0.5,
+                                        cell.y_range(),
+                                        Stroke::new(1.0_f32, grid_col),
+                                    );
+                                }
+                            }
+                            if grid {
+                                ui.painter().hline(
+                                    rect.x_range(),
+                                    rect.bottom() - 0.5,
+                                    Stroke::new(1.0_f32, grid_col),
+                                );
+                            }
+
+                            // Own popup (not egui's shared context menu, which closed again as
+                            // soon as another row ran): opens from the dots or a right click.
+                            let ctx = ui.ctx().clone();
+                            if menu_resp.clicked() {
+                                ctx.data_mut(|d| d.insert_temp(popup_id, menu_rect.left_bottom()));
+                                ui.memory_mut(|m| m.open_popup(popup_id));
+                            } else if resp.secondary_clicked() {
+                                if let Some(p) = resp.interact_pointer_pos() {
+                                    ctx.data_mut(|d| d.insert_temp(popup_id, p));
+                                    ui.memory_mut(|m| m.open_popup(popup_id));
+                                }
+                            }
+                            let mut chosen: Option<RowAction> = None;
+                            if ui.memory(|m| m.is_popup_open(popup_id)) {
+                                let pos = ctx
+                                    .data(|d| d.get_temp::<Pos2>(popup_id))
+                                    .unwrap_or(rect.left_bottom());
+                                let area = egui::Area::new(popup_id)
+                                    .order(egui::Order::Foreground)
+                                    .fixed_pos(pos)
+                                    .show(&ctx, |ui| {
+                                        Frame::menu(ui.style()).show(ui, |ui| {
+                                            ui.set_min_width(220.0);
+                                            chosen =
+                                                Self::row_menu(ui, starred, s.file_path.is_some());
+                                        });
+                                    });
+                                let outside_press = ctx.input(|i| i.pointer.any_pressed())
+                                    && !area.response.contains_pointer();
+                                if chosen.is_some()
+                                    || outside_press
+                                    || ctx.input(|i| i.key_pressed(egui::Key::Escape))
+                                {
+                                    ui.memory_mut(|m| m.close_popup());
+                                }
+                            }
+                            if let Some(a) = chosen {
+                                action = Some((s.id.clone(), a));
+                            }
+                        }
+                    });
             });
 
-        ui.add_space(4.0);
-
-        // Table Rows
-        let mut clicked_sound: Option<String> = None;
-        let mut toggle_star_id: Option<String> = None;
-
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show_rows(
-                ui,
-                ui.spacing().interact_size.y.max(18.0) + 10.0,
-                filtered.len(),
-                |ui, rows| {
-                    for &idx in &filtered[rows] {
-                        let s = &self.sounds[idx];
-                        let is_selected = self.selected_sound_id.as_deref() == Some(s.id.as_str());
-                        let is_starred = self.starred_ids.contains(&s.id);
-
-                        let row_bg = if is_selected {
-                            Color32::from_rgba_unmultiplied(10, 132, 255, 58)
-                        } else {
-                            Color32::TRANSPARENT
-                        };
-
-                        let row_resp = Frame::none()
-                            .fill(row_bg)
-                            .rounding(Rounding::same(4.0))
-                            .inner_margin(Margin::symmetric(8.0, 5.0))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    let star_txt = if is_starred { "★" } else { "☆" };
-                                    let star_col = if is_starred {
-                                        Color32::from_rgb(245, 210, 80)
-                                    } else {
-                                        TEXT_MUTED
-                                    };
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                RichText::new(star_txt)
-                                                    .color(star_col)
-                                                    .size(FONT_H2),
-                                            )
-                                            .frame(false)
-                                            .min_size(Vec2::new(18.0, 18.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        toggle_star_id = Some(s.id.clone());
-                                    }
-
-                                    if cols.name {
-                                        left_cell(ui, 210.0, |ui| {
-                                            let badge = if s.is_local_disk { "●" } else { "○" };
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(format!("{}  {}", badge, s.name))
-                                                        .size(FONT_H2)
-                                                        .color(if is_selected {
-                                                            Color32::WHITE
-                                                        } else {
-                                                            TEXT_PRIMARY
-                                                        }),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    }
-                                    if cols.duration {
-                                        left_cell(ui, 52.0, |ui| {
-                                            ui.label(
-                                                RichText::new(s.duration_label())
-                                                    .size(FONT_BODY)
-                                                    .color(TEXT_SECONDARY),
-                                            );
-                                        });
-                                    }
-                                    if cols.format {
-                                        left_cell(ui, 58.0, |ui| {
-                                            ui.label(
-                                                RichText::new(s.format_label())
-                                                    .size(FONT_BODY)
-                                                    .color(TEXT_SECONDARY),
-                                            );
-                                        });
-                                    }
-                                    if cols.channels {
-                                        left_cell(ui, 36.0, |ui| {
-                                            ui.label(
-                                                RichText::new(s.channels.to_string())
-                                                    .size(FONT_BODY)
-                                                    .color(TEXT_SECONDARY),
-                                            );
-                                        });
-                                    }
-                                    if cols.library {
-                                        left_cell(ui, 230.0, |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&s.library_path)
-                                                        .size(FONT_BODY)
-                                                        .color(TEXT_SECONDARY),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    }
-                                    if cols.description {
-                                        left_cell(ui, 220.0, |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&s.description)
-                                                        .size(FONT_SMALL)
-                                                        .color(TEXT_MUTED),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    }
-                                    if cols.category {
-                                        left_cell(ui, 96.0, |ui| {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&s.category)
-                                                        .size(FONT_BODY)
-                                                        .color(TEXT_SECONDARY),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-                                    }
-                                    if cols.ucs_category {
-                                        left_cell(ui, 74.0, |ui| {
-                                            ui.label(
-                                                RichText::new(&s.ucs_code)
-                                                    .size(FONT_SMALL)
-                                                    .color(ACCENT_BLUE),
-                                            );
-                                        });
-                                    }
-                                });
-                            });
-
-                        let interact = row_resp.response.interact(Sense::click());
-                        if interact.clicked() {
-                            clicked_sound = Some(s.id.clone());
-                        }
-                        if interact.hovered() && !is_selected {
-                            ui.painter().rect_filled(
-                                row_resp.response.rect,
-                                4.0,
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-                            );
-                        }
-                    }
-                },
-            );
-
-        if let Some(id) = toggle_star_id {
-            if !self.starred_ids.remove(&id) {
-                self.starred_ids.insert(id);
-            }
-            self.save_state();
+        if let Some(col) = sort_click {
+            self.toggle_sort(col);
+        }
+        if let Some((id, act)) = action {
+            self.apply_row_action(&id, act, now);
         }
         if let Some(id) = clicked_sound {
             self.select_sound(&id, true);
+        }
+    }
+
+    /// Row context menu. The reference lists 22 actions; the ones that need cloud, upload,
+    /// metadata editing or Strata features have no SFXCraft equivalent and stay disabled.
+    fn row_menu(ui: &mut Ui, starred: bool, has_file: bool) -> Option<RowAction> {
+        Self::menu_item_visuals(ui);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_rgb(43, 43, 43);
+        ui.visuals_mut().widgets.hovered.bg_fill = Color32::from_rgb(43, 43, 43);
+        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
+        let mut chosen = None;
+        let mut item = |ui: &mut Ui, label: &str, shortcut: &str, enabled: bool, act: RowAction| {
+            let btn = egui::Button::new(label)
+                .shortcut_text(shortcut)
+                .min_size(Vec2::new(ui.available_width(), 22.0));
+            if ui.add_enabled(enabled, btn).clicked() {
+                chosen = Some(act);
+            }
+        };
+        item(
+            ui,
+            if starred { "Unflag" } else { "Flag" },
+            "F",
+            true,
+            RowAction::ToggleStar,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let reveal = has_file;
+        #[cfg(target_arch = "wasm32")]
+        let reveal = false;
+        item(
+            ui,
+            "Show in Explorer",
+            "Ctrl+Shift+R",
+            reveal,
+            RowAction::Reveal,
+        );
+        item(
+            ui,
+            "Browse this folder",
+            "Ctrl+Shift+F",
+            true,
+            RowAction::BrowseFolder,
+        );
+        ui.separator();
+        for (label, shortcut) in [
+            ("Delete", ""),
+            ("Remove", "Backspace"),
+            ("Upload new version", "Ctrl+Shift+U"),
+            ("Make files available in Soundly Free", ""),
+            ("Download selected files", ""),
+            ("Move", "Ctrl+Shift+M"),
+            ("Rename", "Ctrl+E"),
+            ("Shuffle search results", "Ctrl+L"),
+            ("Open metadata panel", "Ctrl+E"),
+            ("Edit metadata on selected files", ""),
+            ("Open associated Strata project in REAPER", ""),
+            ("More from this recording session", ""),
+            ("List sounds added at this date", ""),
+            ("Open selected files as one multichannel file", ""),
+            ("Give us feedback on this sound", ""),
+            ("BETA | Generate AI Tags", ""),
+        ] {
+            item(ui, label, shortcut, false, RowAction::Unavailable);
+        }
+        chosen
+    }
+
+    fn apply_row_action(&mut self, sound_id: &str, action: RowAction, now: f64) {
+        match action {
+            RowAction::ToggleStar => {
+                if !self.starred_ids.remove(sound_id) {
+                    self.starred_ids.insert(sound_id.to_string());
+                }
+                self.save_state();
+            }
+            RowAction::Reveal => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(path) = self
+                    .sounds
+                    .iter()
+                    .find(|s| s.id == sound_id)
+                    .and_then(|s| s.file_path.clone())
+                {
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        // Explorer needs `/select,"path"` unmangled and backslashes only.
+                        let native = path.display().to_string().replace('/', "\\");
+                        let _ = std::process::Command::new("explorer")
+                            .raw_arg(format!("/select,\"{}\"", native))
+                            .spawn();
+                    }
+                    #[cfg(not(windows))]
+                    if let Some(dir) = path.parent() {
+                        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+                    }
+                }
+            }
+            RowAction::BrowseFolder => {
+                if let Some(s) = self.sounds.iter().find(|s| s.id == sound_id) {
+                    let (pack, subfolder) = (s.pack_name.clone(), s.subfolder.clone());
+                    let title = subfolder.clone();
+                    self.navigate_current_tab(ViewKind::Subfolder { pack, subfolder }, title);
+                } else {
+                    self.set_toast("Sound not found", now);
+                }
+            }
+            RowAction::Unavailable => {}
         }
     }
 
@@ -3124,19 +3248,32 @@ impl SFXCraftApp {
                             .num_columns(3)
                             .spacing([28.0, 10.0])
                             .show(ui, |ui| {
-                                col_toggle(ui, "Name", &mut self.settings.columns.name);
-                                col_toggle(ui, "Duration", &mut self.settings.columns.duration);
-                                col_toggle(ui, "Format", &mut self.settings.columns.format);
-                                ui.end_row();
-                                col_toggle(ui, "Channels", &mut self.settings.columns.channels);
-                                col_toggle(ui, "Library", &mut self.settings.columns.library);
-                                col_toggle(ui, "Description", &mut self.settings.columns.description);
-                                ui.end_row();
-                                col_toggle(ui, "Category", &mut self.settings.columns.category);
-                                col_toggle(ui, "UCS Category", &mut self.settings.columns.ucs_category);
-                                col_toggle(ui, "File Format", &mut self.settings.columns.file_format);
-                                ui.end_row();
+                                for (i, col) in FileColumn::ALL.iter().enumerate() {
+                                    let mut on = self.settings.columns.has(*col);
+                                    col_toggle(ui, col.label(), &mut on);
+                                    self.settings.columns.set(*col, on);
+                                    if i % 3 == 2 {
+                                        ui.end_row();
+                                    }
+                                }
                             });
+                        ui.add_space(10.0);
+                        setting_row(ui, "File list font size", |ui| {
+                            for (i, label) in ["Small", "Medium", "Large"].iter().enumerate() {
+                                if ui
+                                    .selectable_label(
+                                        self.settings.file_list_font_size as usize == i,
+                                        *label,
+                                    )
+                                    .clicked()
+                                {
+                                    self.settings.file_list_font_size = i as u8;
+                                }
+                            }
+                        });
+                        setting_row(ui, "File list grid lines", |ui| {
+                            pill_toggle(ui, &mut self.settings.file_list_grid_lines);
+                        });
                         ui.add_space(18.0);
                     }
 
@@ -3277,48 +3414,6 @@ fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, dot: Option<Color32>) -
         },
     );
     resp.clicked()
-}
-
-fn left_cell(ui: &mut Ui, width: f32, content: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(
-        Vec2::new(width, 18.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            content(ui);
-        },
-    );
-}
-
-fn header_btn(ui: &mut Ui, text: &str, width: f32, active: bool, asc: bool) -> bool {
-    let arrow = if active {
-        if asc {
-            " ^"
-        } else {
-            " v"
-        }
-    } else {
-        ""
-    };
-    let label = format!("{}{}", text, arrow);
-    let mut clicked = false;
-    left_cell(ui, width, |ui| {
-        if ui
-            .add(
-                egui::Button::new(RichText::new(label).size(FONT_SMALL).color(if active {
-                    Color32::WHITE
-                } else {
-                    TEXT_MUTED
-                }))
-                .frame(false),
-            )
-            .clicked()
-        {
-            clicked = true;
-        }
-    });
-    clicked
 }
 
 fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool {

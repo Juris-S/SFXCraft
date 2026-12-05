@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 mod tabs_bar;
+#[cfg(test)]
+mod ui_frame_tests;
 
 // Palette and metrics from the reference app's global stylesheet (styleSheetHardcodedModern,
 // decompiled; selector cited per token). Interaction states there are white-alpha overlays;
@@ -41,6 +43,13 @@ pub const TABS_MAX: usize = 12; // MaxTabs
 pub const TABS_STRIP_MAX_W: f32 = 700.0; // TABS_MAX_WIDTH
 pub const TABS_DROPDOWN_W: f32 = 180.0; // vertical tab list width
 pub const RADIUS: f32 = 4.0; // standard radius
+                             // Player pane geometry (mainUI.py:434-543, audioEditorView.py:3796-3893).
+pub const PLAYER_COMPACT_H: f32 = 84.0;
+pub const PLAYER_NORMAL_H: f32 = 179.0;
+pub const PLAYER_NORMAL_MIN: f32 = 126.0; // drag below this snaps to compact
+pub const PLAYER_MAX_H: f32 = 320.0;
+pub const PLAYBAR_H: f32 = 52.0;
+pub const INFO_STRIP_H: f32 = 24.0;
 pub const BG_PLAYER: Color32 = Color32::from_rgb(0, 0, 0); // audioEditorView, waveformView: black
 
 // Pending adoption by the parity audit matrix; values cited, never invented.
@@ -140,6 +149,10 @@ pub struct SFXCraftApp {
     pub match_exactly: String,
     pub settings_filter: String,
     pub show_waveform_panel: bool,
+    /// Player pane: compact mode hides the waveform (mainUI.py:434-543).
+    pub player_compact: bool,
+    pub player_normal_h: f32,
+    pub player_drag_h: Option<f32>,
     pub show_new_collection_modal: bool,
     pub new_collection_name: String,
     pub new_collection_color_idx: usize,
@@ -160,6 +173,8 @@ pub struct SFXCraftApp {
 
     // Screenshot automation mode
     pub screenshot_path: Option<PathBuf>,
+    /// `--view player*` screenshot scenes: select a sound, optionally compact or menu open.
+    pub shot_scene: Option<String>,
     pub frame_count: u32,
     pub screenshot_requested: bool,
 }
@@ -273,6 +288,9 @@ impl SFXCraftApp {
             match_exactly: String::new(),
             settings_filter: String::new(),
             show_waveform_panel: true,
+            player_compact: false,
+            player_normal_h: PLAYER_NORMAL_H,
+            player_drag_h: None,
             show_new_collection_modal: false,
             new_collection_name: String::new(),
             new_collection_color_idx: 0,
@@ -288,6 +306,7 @@ impl SFXCraftApp {
             reverse_playback: false,
             channel_mode: ChannelMode::Stereo,
             audio: AudioEngine::new(),
+            shot_scene: initial_view.clone().filter(|v| v.starts_with("player")),
             screenshot_path,
             frame_count: 0,
             screenshot_requested: false,
@@ -322,6 +341,28 @@ impl SFXCraftApp {
         if let Ok(json) = serde_json::to_string_pretty(&persisted) {
             let _ = std::fs::write(Self::state_file_path(), json);
         }
+    }
+
+    /// Screenshot-only scenes for visual checks (`--view player`, `player-compact`,
+    /// `player-options`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn apply_shot_scene(&mut self, ctx: &egui::Context) {
+        let Some(scene) = self.shot_scene.clone() else {
+            return;
+        };
+        match self.frame_count {
+            2 => {
+                if let Some(id) = self.sounds.first().map(|s| s.id.clone()) {
+                    self.select_sound(&id, false);
+                }
+                self.player_compact = scene == "player-compact";
+            }
+            60 if scene == "player-options" => {
+                ctx.memory_mut(|m| m.open_popup(Id::new("player_options_popup")));
+            }
+            _ => {}
+        }
+        ctx.request_repaint();
     }
 
     pub fn set_toast(&mut self, msg: impl Into<String>, now: f64) {
@@ -691,6 +732,23 @@ impl SFXCraftApp {
         v.widgets.active.rounding = Rounding::same(0.0);
     }
 
+    /// Checkbox for menus: menu_item_visuals makes widget fills transparent, which hides the
+    /// box, so draw an explicit outline and a filled accent box when ticked.
+    fn menu_checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Response {
+        ui.scope(|ui| {
+            let v = ui.visuals_mut();
+            let outline = Stroke::new(1.0_f32, Color32::from_rgb(140, 140, 140));
+            v.widgets.inactive.bg_stroke = outline;
+            v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+            v.widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
+            v.widgets.inactive.bg_fill = Color32::from_rgb(40, 40, 40);
+            v.widgets.hovered.bg_fill = Color32::from_rgb(55, 55, 55);
+            v.selection.bg_fill = ACCENT_BLUE;
+            ui.checkbox(value, label)
+        })
+        .inner
+    }
+
     pub fn configure_visuals(ctx: &egui::Context) {
         // Reference loads Segoe UI app-wide on Windows (styleSheetHardcodedModern.py:70);
         // wasm has no font file and keeps egui defaults.
@@ -851,18 +909,26 @@ impl SFXCraftApp {
 
         // 3. Bottom Waveform & Audio Player Panel
         if self.show_waveform_panel && self.selected_sound_id.is_some() {
+            let target_h = if self.player_compact {
+                PLAYER_COMPACT_H
+            } else {
+                self.player_normal_h
+            };
+            let shown_h = match self.player_drag_h {
+                Some(h) => h,
+                None => ctx.animate_value_with_time(Id::new("player_h"), target_h, 0.2),
+            };
             egui::TopBottomPanel::bottom("waveform_player")
-                .resizable(true)
-                .default_height(152.0)
-                .min_height(126.0)
-                .max_height(260.0)
+                .resizable(false)
+                .exact_height(shown_h)
                 .frame(
                     Frame::none()
                         .fill(BG_PLAYER)
-                        .inner_margin(Margin::symmetric(12.0, 8.0))
+                        .inner_margin(Margin::symmetric(0.0, 0.0))
                         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
                 )
                 .show(ctx, |ui| {
+                    self.render_player_resize_grip(ui);
                     self.render_waveform_player(ui, now);
                 });
         }
@@ -2654,6 +2720,32 @@ impl SFXCraftApp {
         }
     }
 
+    fn render_player_resize_grip(&mut self, ui: &mut Ui) {
+        // Drag the top edge to resize; below the NORMAL threshold the pane snaps to compact.
+        let panel = ui.max_rect();
+        let grip = Rect::from_min_size(panel.min, Vec2::new(panel.width(), 4.0));
+        let resp = ui
+            .interact(grip, Id::new("player_grip"), Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        if resp.dragged() {
+            let cur = self.player_drag_h.unwrap_or(panel.height());
+            self.player_drag_h =
+                Some((cur - resp.drag_delta().y).clamp(PLAYER_COMPACT_H, PLAYER_MAX_H));
+        }
+        if resp.drag_stopped() {
+            if let Some(h) = self.player_drag_h.take() {
+                if h < PLAYER_NORMAL_MIN {
+                    self.player_compact = true;
+                } else {
+                    self.player_compact = false;
+                    self.player_normal_h = h;
+                }
+                ui.ctx()
+                    .animate_value_with_time(Id::new("player_h"), h, 0.0);
+            }
+        }
+    }
+
     fn render_waveform_player(&mut self, ui: &mut Ui, now: f64) {
         let Some(sound_id) = self.selected_sound_id.clone() else {
             return;
@@ -2661,373 +2753,454 @@ impl SFXCraftApp {
         let Some(item) = self.sounds.iter().find(|s| s.id == sound_id).cloned() else {
             return;
         };
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        // Top metadata row
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(&item.name)
-                    .size(FONT_H2)
-                    .color(Color32::WHITE)
-                    .strong(),
+        // The canvas takes whatever the strip and bar leave, so they stay pinned to the bottom
+        // while the pane animates; it is only drawn once it is tall enough to be useful.
+        let canvas_h = (ui.available_height() - INFO_STRIP_H - PLAYBAR_H).max(0.0);
+        if canvas_h < 20.0 {
+            ui.add_space(canvas_h);
+        } else {
+            // Interactive Waveform + Spectrogram Canvas
+            let (rect, response) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), canvas_h),
+                Sense::click_and_drag(),
             );
-            ui.label(
-                RichText::new(format!(
-                    "•  {} Hz / {}-bit / {} ch  •  UCS: {}",
-                    item.sample_rate, item.bit_depth, item.channels, item.ucs_code
-                ))
-                .size(FONT_SMALL)
-                .color(TEXT_SECONDARY),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let dur = self
-                    .active_decoded
-                    .as_ref()
-                    .map(|d| d.duration_secs())
-                    .unwrap_or(item.duration_secs);
-                let cur_t = self.audio.current_playhead_norm * dur;
-                ui.label(
-                    RichText::new(format!("{:.2}s / {:.2}s", cur_t, dur))
-                        .size(FONT_BODY)
-                        .monospace()
-                        .color(TEXT_PRIMARY),
-                );
-            });
-        });
+            let painter = ui.painter_at(rect);
 
-        ui.add_space(4.0);
-
-        // Interactive Waveform + Spectrogram Canvas
-        let canvas_h = (ui.available_height() - 40.0).clamp(54.0, 140.0);
-        let (rect, response) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), canvas_h),
-            Sense::click_and_drag(),
-        );
-        let painter = ui.painter_at(rect);
-
-        // Background
-        painter.rect_filled(rect, 4.0, Color32::from_rgb(15, 16, 19));
-        painter.rect_stroke(
-            rect,
-            4.0,
-            Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)),
-        );
-
-        // Spectrogram overlay (behind waveform)
-        if self.settings.show_spectrogram {
-            if let Some(wf) = &self.active_waveform {
-                let cols = wf.spectrogram.len().max(1);
-                let bands = wf.spectrogram[0].len().max(1);
-                let cw = rect.width() / cols as f32;
-                let bh = rect.height() / bands as f32;
-                for (c, col_vals) in wf.spectrogram.iter().enumerate() {
-                    for (b, &energy) in col_vals.iter().enumerate() {
-                        if energy > 0.08 {
-                            let y_bot = rect.bottom() - b as f32 * bh;
-                            let cell = Rect::from_min_max(
-                                Pos2::new(rect.left() + c as f32 * cw, y_bot - bh),
-                                Pos2::new(rect.left() + (c + 1) as f32 * cw + 0.5, y_bot + 0.5),
-                            );
-                            let r = (energy * 180.0) as u8;
-                            let g = (energy * 95.0) as u8;
-                            let bl = (80.0 + energy * 165.0).min(255.0) as u8;
-                            let a = (energy * 110.0) as u8;
-                            painter.rect_filled(
-                                cell,
-                                0.0,
-                                Color32::from_rgba_unmultiplied(r, g, bl, a),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        // Center zero-line
-        let mid_y = rect.center().y;
-        painter.line_segment(
-            [
-                Pos2::new(rect.left(), mid_y),
-                Pos2::new(rect.right(), mid_y),
-            ],
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
-        );
-
-        // Waveform bars
-        if self.settings.show_waveform {
-            if let Some(wf) = &self.active_waveform {
-                let n = wf.peaks.len().max(1);
-                let step = rect.width() / n as f32;
-                let half_h = rect.height() * 0.44;
-                for (i, &(mn, mx)) in wf.peaks.iter().enumerate() {
-                    let norm_x = i as f32 / n as f32;
-                    let in_sel = norm_x >= self.sel_start_norm && norm_x <= self.sel_end_norm;
-                    let x = rect.left() + (i as f32 + 0.5) * step;
-                    let y0 = mid_y - mx * half_h;
-                    let y1 = mid_y - mn * half_h;
-                    let col = if in_sel {
-                        Color32::from_rgb(104, 186, 255)
-                    } else {
-                        Color32::from_rgb(70, 82, 98)
-                    };
-                    painter.line_segment(
-                        [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
-                        Stroke::new(step.max(1.2), col),
-                    );
-                }
-
-                // First transient subtle marker
-                if self.settings.start_from_first_transient && wf.first_transient_norm > 0.005 {
-                    let tx = rect.left() + wf.first_transient_norm * rect.width();
-                    painter.line_segment(
-                        [Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())],
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 195, 65, 130)),
-                    );
-                }
-            }
-        }
-
-        // Selection Region Highlight
-        if self.sel_start_norm > 0.001 || self.sel_end_norm < 0.999 {
-            let sx0 = rect.left() + self.sel_start_norm * rect.width();
-            let sx1 = rect.left() + self.sel_end_norm * rect.width();
-            let sel_rect =
-                Rect::from_min_max(Pos2::new(sx0, rect.top()), Pos2::new(sx1, rect.bottom()));
-            painter.rect_filled(
-                sel_rect,
-                0.0,
-                Color32::from_rgba_unmultiplied(10, 132, 255, 36),
-            );
-            painter.line_segment(
-                [Pos2::new(sx0, rect.top()), Pos2::new(sx0, rect.bottom())],
-                Stroke::new(2.0_f32, ACCENT_BLUE),
-            );
-            painter.line_segment(
-                [Pos2::new(sx1, rect.top()), Pos2::new(sx1, rect.bottom())],
-                Stroke::new(2.0_f32, ACCENT_BLUE),
-            );
-        }
-
-        // Playhead line
-        let px = rect.left() + self.audio.current_playhead_norm.clamp(0.0, 1.0) * rect.width();
-        painter.line_segment(
-            [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
-            Stroke::new(1.8_f32, Color32::WHITE),
-        );
-
-        // Waveform mouse interaction: click to seek, drag to select region, double-click to clear trim
-        if response.double_clicked() {
-            self.sel_start_norm = 0.0;
-            self.sel_end_norm = 1.0;
-        } else if response.drag_started() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-                self.drag_anchor_norm = Some(norm);
-                self.sel_start_norm = norm;
-                self.sel_end_norm = (norm + 0.01).min(1.0);
-            }
-        } else if response.dragged() {
-            if let (Some(anchor), Some(pos)) =
-                (self.drag_anchor_norm, response.interact_pointer_pos())
-            {
-                let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-                let mut a = anchor.min(norm);
-                let mut b = anchor.max(norm);
-                if self.settings.auto_expand_zero_crossing {
-                    if let Some(dec) = &self.active_decoded {
-                        a = dec.snap_zero_crossing(a);
-                        b = dec.snap_zero_crossing(b);
-                    }
-                }
-                self.sel_start_norm = a;
-                self.sel_end_norm = b.max(a + 0.01).min(1.0);
-            }
-        } else if response.drag_stopped() {
-            self.drag_anchor_norm = None;
-            if self.settings.start_playing_on_waveform_click {
-                self.play_active_from(self.sel_start_norm);
-            }
-        } else if response.clicked() {
-            if let Some(pos) = response.interact_pointer_pos() {
-                let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-                self.audio.current_playhead_norm = norm;
-                if self.settings.start_playing_on_waveform_click || self.audio.is_playing {
-                    self.play_active_from(norm);
-                }
-            }
-        }
-
-        ui.add_space(6.0);
-
-        // Audio Player Toolbar Below Waveform (matching MECHANICS.md)
-        ui.horizontal(|ui| {
-            let play_lbl = if self.audio.is_playing {
-                "⏸ Pause"
-            } else {
-                "▶ Play"
-            };
-            if ui
-                .add(
-                    egui::Button::new(RichText::new(play_lbl).color(Color32::WHITE).size(FONT_H2))
-                        .fill(ACCENT_BLUE)
-                        .min_size(Vec2::new(72.0, 26.0)),
-                )
-                .clicked()
-            {
-                self.toggle_play_pause();
-            }
-
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("⏹").size(FONT_H2))
-                        .min_size(Vec2::new(28.0, 26.0)),
-                )
-                .on_hover_text("Stop")
-                .clicked()
-            {
-                self.audio.stop();
-            }
-
-            // Loop toggle. Text-only: emoji glyphs ride high on fallback-font
-            // metrics; the reference icon-only loop button comes with milestone 15.
-            let loop_col = if self.settings.loop_playback {
-                ACCENT_BLUE
-            } else {
-                Color32::from_rgb(44, 44, 48)
-            };
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Loop").size(FONT_SMALL).color(Color32::WHITE))
-                        .fill(loop_col)
-                        .min_size(Vec2::new(58.0, 26.0)),
-                )
-                .clicked()
-            {
-                self.settings.loop_playback = !self.settings.loop_playback;
-            }
-
-            // Reverse toggle
-            let rev_col = if self.reverse_playback {
-                ACCENT_BLUE
-            } else {
-                Color32::from_rgb(44, 44, 48)
-            };
-            if ui
-                .add(
-                    egui::Button::new(RichText::new("Rev").size(FONT_SMALL).color(Color32::WHITE))
-                        .fill(rev_col)
-                        .min_size(Vec2::new(46.0, 26.0)),
-                )
-                .clicked()
-            {
-                self.reverse_playback = !self.reverse_playback;
-            }
-
-            ui.separator();
-
-            // Pitch slider (-24 to +24 semitones)
-            ui.label(
-                RichText::new("Pitch")
-                    .size(FONT_SMALL)
-                    .color(TEXT_SECONDARY),
-            );
-            let pitch_suffix = match self.settings.pitch_slider_mode {
-                PitchSliderMode::Semitones => " st",
-                PitchSliderMode::Percent => " st",
-            };
-            ui.add(
-                egui::Slider::new(&mut self.pitch_semitones, -24.0..=24.0)
-                    .fixed_decimals(1)
-                    .suffix(pitch_suffix)
-                    .max_decimals(1),
+            // Background
+            painter.rect_filled(rect, 4.0, Color32::from_rgb(15, 16, 19));
+            painter.rect_stroke(
+                rect,
+                4.0,
+                Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)),
             );
 
-            ui.separator();
-
-            // Gain slider (-24 to +12 dB)
-            ui.label(RichText::new("Gain").size(FONT_SMALL).color(TEXT_SECONDARY));
-            ui.add(
-                egui::Slider::new(&mut self.gain_db, -24.0..=12.0)
-                    .fixed_decimals(1)
-                    .suffix(" dB"),
-            );
-
-            // Channel selector
-            if self.settings.show_channel_selector {
-                ui.separator();
-                for mode in [
-                    ChannelMode::Stereo,
-                    ChannelMode::LeftOnly,
-                    ChannelMode::RightOnly,
-                    ChannelMode::MonoSum,
-                    ChannelMode::SwapStereo,
-                ] {
-                    let active = self.channel_mode == mode;
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(mode.label()).size(FONT_SMALL).color(
-                                if active {
-                                    Color32::WHITE
-                                } else {
-                                    TEXT_SECONDARY
-                                },
-                            ))
-                            .fill(if active {
-                                ACCENT_BLUE
-                            } else {
-                                Color32::from_rgb(42, 42, 46)
-                            })
-                            .min_size(Vec2::new(30.0, 24.0)),
-                        )
-                        .clicked()
-                    {
-                        self.channel_mode = mode;
-                    }
-                }
-            }
-
-            // Right side: Add to Collection + Export WAV
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("⬇ Export WAV")
-                                .size(FONT_BODY)
-                                .color(Color32::WHITE),
-                        )
-                        .fill(ACCENT_BLUE)
-                        .min_size(Vec2::new(98.0, 26.0)),
-                    )
-                    .clicked()
-                {
-                    self.export_active_sound(now);
-                }
-
-                ui.menu_button(
-                    RichText::new("+ Collection")
-                        .size(FONT_BODY)
-                        .color(TEXT_PRIMARY),
-                    |ui| {
-                        Self::menu_item_visuals(ui);
-                        let mut changed = false;
-                        for col in &mut self.collections {
-                            let has = col.sound_ids.contains(&sound_id);
-                            let mut checked = has;
-                            if ui.checkbox(&mut checked, &col.name).changed() {
-                                if checked {
-                                    col.sound_ids.push(sound_id.clone());
-                                } else {
-                                    col.sound_ids.retain(|x| x != &sound_id);
-                                }
-                                changed = true;
+            // Spectrogram overlay (behind waveform)
+            if self.settings.show_spectrogram {
+                if let Some(wf) = &self.active_waveform {
+                    let cols = wf.spectrogram.len().max(1);
+                    let bands = wf.spectrogram[0].len().max(1);
+                    let cw = rect.width() / cols as f32;
+                    let bh = rect.height() / bands as f32;
+                    for (c, col_vals) in wf.spectrogram.iter().enumerate() {
+                        for (b, &energy) in col_vals.iter().enumerate() {
+                            if energy > 0.08 {
+                                let y_bot = rect.bottom() - b as f32 * bh;
+                                let cell = Rect::from_min_max(
+                                    Pos2::new(rect.left() + c as f32 * cw, y_bot - bh),
+                                    Pos2::new(rect.left() + (c + 1) as f32 * cw + 0.5, y_bot + 0.5),
+                                );
+                                let r = (energy * 180.0) as u8;
+                                let g = (energy * 95.0) as u8;
+                                let bl = (80.0 + energy * 165.0).min(255.0) as u8;
+                                let a = (energy * 110.0) as u8;
+                                painter.rect_filled(
+                                    cell,
+                                    0.0,
+                                    Color32::from_rgba_unmultiplied(r, g, bl, a),
+                                );
                             }
                         }
-                        if changed {
-                            self.save_state();
-                        }
-                    },
+                    }
+                }
+            }
+
+            // Center zero-line
+            let mid_y = rect.center().y;
+            painter.line_segment(
+                [
+                    Pos2::new(rect.left(), mid_y),
+                    Pos2::new(rect.right(), mid_y),
+                ],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+            );
+
+            // Waveform bars
+            if self.settings.show_waveform {
+                if let Some(wf) = &self.active_waveform {
+                    let n = wf.peaks.len().max(1);
+                    let step = rect.width() / n as f32;
+                    let half_h = rect.height() * 0.44;
+                    for (i, &(mn, mx)) in wf.peaks.iter().enumerate() {
+                        let norm_x = i as f32 / n as f32;
+                        let in_sel = norm_x >= self.sel_start_norm && norm_x <= self.sel_end_norm;
+                        let x = rect.left() + (i as f32 + 0.5) * step;
+                        let y0 = mid_y - mx * half_h;
+                        let y1 = mid_y - mn * half_h;
+                        let col = if in_sel {
+                            Color32::from_rgb(104, 186, 255)
+                        } else {
+                            Color32::from_rgb(70, 82, 98)
+                        };
+                        painter.line_segment(
+                            [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
+                            Stroke::new(step.max(1.2), col),
+                        );
+                    }
+
+                    // First transient subtle marker
+                    if self.settings.start_from_first_transient && wf.first_transient_norm > 0.005 {
+                        let tx = rect.left() + wf.first_transient_norm * rect.width();
+                        painter.line_segment(
+                            [Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())],
+                            Stroke::new(
+                                1.0_f32,
+                                Color32::from_rgba_unmultiplied(255, 195, 65, 130),
+                            ),
+                        );
+                    }
+                }
+            }
+
+            // Selection Region Highlight
+            if self.sel_start_norm > 0.001 || self.sel_end_norm < 0.999 {
+                let sx0 = rect.left() + self.sel_start_norm * rect.width();
+                let sx1 = rect.left() + self.sel_end_norm * rect.width();
+                let sel_rect =
+                    Rect::from_min_max(Pos2::new(sx0, rect.top()), Pos2::new(sx1, rect.bottom()));
+                painter.rect_filled(
+                    sel_rect,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(10, 132, 255, 36),
                 );
-            });
+                painter.line_segment(
+                    [Pos2::new(sx0, rect.top()), Pos2::new(sx0, rect.bottom())],
+                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                );
+                painter.line_segment(
+                    [Pos2::new(sx1, rect.top()), Pos2::new(sx1, rect.bottom())],
+                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                );
+            }
+
+            // Playhead line
+            let px = rect.left() + self.audio.current_playhead_norm.clamp(0.0, 1.0) * rect.width();
+            painter.line_segment(
+                [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
+                Stroke::new(1.8_f32, Color32::WHITE),
+            );
+
+            // Waveform mouse interaction: click to seek, drag to select region, double-click to clear trim
+            if response.double_clicked() {
+                self.sel_start_norm = 0.0;
+                self.sel_end_norm = 1.0;
+            } else if response.drag_started() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    self.drag_anchor_norm = Some(norm);
+                    self.sel_start_norm = norm;
+                    self.sel_end_norm = (norm + 0.01).min(1.0);
+                }
+            } else if response.dragged() {
+                if let (Some(anchor), Some(pos)) =
+                    (self.drag_anchor_norm, response.interact_pointer_pos())
+                {
+                    let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    let mut a = anchor.min(norm);
+                    let mut b = anchor.max(norm);
+                    if self.settings.auto_expand_zero_crossing {
+                        if let Some(dec) = &self.active_decoded {
+                            a = dec.snap_zero_crossing(a);
+                            b = dec.snap_zero_crossing(b);
+                        }
+                    }
+                    self.sel_start_norm = a;
+                    self.sel_end_norm = b.max(a + 0.01).min(1.0);
+                }
+            } else if response.drag_stopped() {
+                self.drag_anchor_norm = None;
+                if self.settings.start_playing_on_waveform_click {
+                    self.play_active_from(self.sel_start_norm);
+                }
+            } else if response.clicked() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let norm = ((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+                    self.audio.current_playhead_norm = norm;
+                    if self.settings.start_playing_on_waveform_click || self.audio.is_playing {
+                        self.play_active_from(norm);
+                    }
+                }
+            }
+        }
+
+        self.render_info_strip(ui, &item);
+        self.render_transport_bar(ui, &item, now);
+    }
+
+    /// waveformControlsBar: info labels, channel selector, display toggles
+    /// (audioEditorView.py:2266-2438). Height 24, margins (16,0,16,0), spacing 6.
+    fn render_info_strip(&mut self, ui: &mut Ui, item: &SoundItem) {
+        let (rect, _) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), INFO_STRIP_H),
+            Sense::hover(),
+        );
+        let inner = rect.shrink2(Vec2::new(16.0, 0.0));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        let ui = &mut child;
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+        let dur = self
+            .active_decoded
+            .as_ref()
+            .map(|d| d.duration_secs())
+            .unwrap_or(item.duration_secs);
+        let has_sel = self.sel_start_norm > 0.001 || self.sel_end_norm < 0.999;
+        let play_t = self.audio.current_playhead_norm * dur;
+        ui.label(
+            RichText::new(format_clock(play_t))
+                .size(FONT_BODY)
+                .monospace()
+                .color(Color32::WHITE),
+        );
+        let (dur_text, dur_col) = if has_sel {
+            (
+                format_clock((self.sel_end_norm - self.sel_start_norm) * dur),
+                ACCENT_BLUE,
+            )
+        } else {
+            (format_clock(dur), TEXT_SECONDARY)
+        };
+        ui.label(
+            RichText::new(dur_text)
+                .size(FONT_BODY)
+                .monospace()
+                .color(dur_col),
+        );
+        ui.label(
+            RichText::new(format!(
+                "{}|{}",
+                item.sample_rate as f32 / 1000.0,
+                item.bit_depth
+            ))
+            .size(FONT_SMALL)
+            .color(TEXT_MUTED),
+        );
+        ui.add(
+            egui::Label::new(
+                RichText::new(&item.name)
+                    .size(FONT_BODY)
+                    .color(TEXT_PRIMARY),
+            )
+            .truncate(),
+        );
+
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let compact_tip = "Toggle compact waveform";
+            let mut compact = self.player_compact;
+            if strip_toggle(ui, StripIcon::Compact, &mut compact, compact_tip) {
+                self.player_compact = compact;
+            }
+            strip_toggle(
+                ui,
+                StripIcon::Waveform,
+                &mut self.settings.show_waveform,
+                "Show waveform",
+            );
+            strip_toggle(
+                ui,
+                StripIcon::Spectrogram,
+                &mut self.settings.show_spectrogram,
+                "Show spectrogram",
+            );
+            if self.settings.show_channel_selector {
+                ui.add_space(8.0);
+                for mode in [
+                    ChannelMode::SwapStereo,
+                    ChannelMode::MonoSum,
+                    ChannelMode::RightOnly,
+                    ChannelMode::LeftOnly,
+                    ChannelMode::Stereo,
+                ] {
+                    let active = self.channel_mode == mode;
+                    let text = RichText::new(mode.label())
+                        .size(FONT_SMALL)
+                        .color(if active {
+                            Color32::WHITE
+                        } else {
+                            TEXT_SECONDARY
+                        });
+                    let btn = egui::Button::new(text)
+                        .fill(if active { ACCENT_BLUE } else { OVERLAY_12 })
+                        .rounding(Rounding::same(8.0))
+                        .min_size(Vec2::new(0.0, 16.0));
+                    if ui.add(btn).clicked() {
+                        self.channel_mode = mode;
+                    }
+                    ui.add_space(4.0);
+                }
+            }
         });
+    }
+
+    /// audioPlayerControlBar: left | centre | right (audioEditorView.py:3796-3893).
+    fn render_transport_bar(&mut self, ui: &mut Ui, item: &SoundItem, now: f64) {
+        let (bar, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), PLAYBAR_H), Sense::hover());
+        let inner = bar.shrink2(Vec2::new(16.0, 2.0));
+        let centre_w = 36.0 + 6.0 + 36.0 + 6.0 + 36.0;
+        let centre = Rect::from_center_size(bar.center(), Vec2::new(centre_w, 36.0));
+        let left = Rect::from_min_max(inner.min, Pos2::new(centre.left() - 12.0, inner.max.y));
+        let right = Rect::from_min_max(Pos2::new(centre.right() + 12.0, inner.min.y), inner.max);
+
+        // Centre: rewind | play (circular, 36) | options
+        let mut c = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(centre)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        c.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+        if icon_button(
+            &mut c,
+            Vec2::new(36.0, 24.0),
+            PlayIcon::Rewind,
+            ButtonStyle::Bare,
+            "Rewind",
+        )
+        .clicked()
+        {
+            self.audio.current_playhead_norm = self.sel_start_norm;
+            if self.audio.is_playing {
+                self.play_active_from(self.sel_start_norm);
+            }
+        }
+        let play_icon = if self.audio.is_playing {
+            PlayIcon::Pause
+        } else {
+            PlayIcon::Play
+        };
+        let play = icon_button(
+            &mut c,
+            Vec2::splat(36.0),
+            play_icon,
+            ButtonStyle::Round,
+            "Play / Pause",
+        );
+        if self.settings.loop_playback {
+            let badge = Rect::from_min_size(
+                play.rect.right_bottom() - Vec2::splat(8.0),
+                Vec2::splat(8.0),
+            );
+            paint_loop_badge(c.painter(), badge);
+        }
+        if play.clicked() {
+            self.toggle_play_pause();
+        }
+        play.context_menu(|ui| {
+            Self::menu_item_visuals(ui);
+            Self::menu_checkbox(ui, &mut self.settings.loop_playback, "Loop");
+            Self::menu_checkbox(ui, &mut self.reverse_playback, "Reverse");
+        });
+        let opts = icon_button(
+            &mut c,
+            Vec2::new(36.0, 24.0),
+            PlayIcon::Options,
+            ButtonStyle::Bare,
+            "Options",
+        );
+        let opts_id = Id::new("player_options_popup");
+        if opts.clicked() {
+            c.memory_mut(|m| m.toggle_popup(opts_id));
+        }
+        egui::popup_above_or_below_widget(
+            &c,
+            opts_id,
+            &opts,
+            egui::AboveOrBelow::Above,
+            egui::PopupCloseBehavior::CloseOnClickOutside,
+            |ui| {
+                ui.set_min_width(160.0);
+                Self::menu_item_visuals(ui);
+                Self::menu_checkbox(ui, &mut self.settings.loop_playback, "Loop");
+                Self::menu_checkbox(ui, &mut self.reverse_playback, "Reverse");
+                ui.separator();
+                if ui.button("Export WAV").clicked() {
+                    self.export_active_sound(now);
+                    ui.memory_mut(|m| m.close_popup());
+                }
+                ui.menu_button("Add to collection", |ui| {
+                    Self::menu_item_visuals(ui);
+                    let mut changed = false;
+                    for col in &mut self.collections {
+                        let mut checked = col.sound_ids.contains(&item.id);
+                        if Self::menu_checkbox(ui, &mut checked, &col.name).changed() {
+                            if checked {
+                                col.sound_ids.push(item.id.clone());
+                            } else {
+                                col.sound_ids.retain(|x| x != &item.id);
+                            }
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.save_state();
+                    }
+                });
+            },
+        );
+
+        // Left: Find Similar, pitch, gain
+        let mut l = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(left)
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        l.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+        icon_button(
+            &mut l,
+            Vec2::new(36.0, 24.0),
+            PlayIcon::FindSimilar,
+            ButtonStyle::Disabled,
+            "Find Similar (not available yet)",
+        );
+        l.label(
+            RichText::new("Pitch")
+                .size(FONT_SMALL)
+                .color(TEXT_SECONDARY),
+        );
+        l.add(
+            egui::Slider::new(&mut self.pitch_semitones, -24.0..=24.0)
+                .fixed_decimals(1)
+                .suffix(" st"),
+        );
+        l.label(RichText::new("Gain").size(FONT_SMALL).color(TEXT_SECONDARY));
+        l.add(
+            egui::Slider::new(&mut self.gain_db, -24.0..=12.0)
+                .fixed_decimals(1)
+                .suffix(" dB"),
+        );
+
+        // Right: Place it, Shape it, Cloud Bridge (reverb, EQ and bridge are not built yet)
+        let mut r = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(right)
+                .layout(Layout::right_to_left(Align::Center)),
+        );
+        r.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+        icon_button(
+            &mut r,
+            Vec2::new(38.0, 24.0),
+            PlayIcon::CloudBridge,
+            ButtonStyle::Disabled,
+            "Cloud Bridge (not available yet)",
+        );
+        icon_button(
+            &mut r,
+            Vec2::new(36.0, 24.0),
+            PlayIcon::ShapeIt,
+            ButtonStyle::Disabled,
+            "Shape it (EQ) Ctrl+Shift+2 (not available yet)",
+        );
+        icon_button(
+            &mut r,
+            Vec2::new(36.0, 24.0),
+            PlayIcon::PlaceIt,
+            ButtonStyle::Disabled,
+            "Place it (Reverb) Ctrl+Shift+1 (not available yet)",
+        );
     }
 
     fn render_settings_view(&mut self, ui: &mut Ui, section: SettingsSection, now: f64) {
@@ -3782,4 +3955,193 @@ mod search_tests {
         assert!(matches!(app.current_tab().view, ViewKind::AllLocal));
         assert!(!ctx.memory(|m| m.is_popup_open(Id::new("search_autocomplete"))));
     }
+}
+
+/// m:ss.subsec clock (audioEditorView.py:998-1029).
+fn format_clock(secs: f32) -> String {
+    let secs = secs.max(0.0);
+    let m = (secs / 60.0).floor() as u32;
+    format!("{}:{:05.2}", m, secs - m as f32 * 60.0)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PlayIcon {
+    Play,
+    Pause,
+    Rewind,
+    Options,
+    FindSimilar,
+    PlaceIt,
+    ShapeIt,
+    CloudBridge,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ButtonStyle {
+    /// objectName 'noStyle': icon only.
+    Bare,
+    /// 'playButton': circular, radius 18.
+    Round,
+    /// Feature not built yet: dimmed, no click.
+    Disabled,
+}
+
+fn icon_button(
+    ui: &mut Ui,
+    size: Vec2,
+    icon: PlayIcon,
+    style: ButtonStyle,
+    tip: &str,
+) -> egui::Response {
+    let sense = if style == ButtonStyle::Disabled {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let hovered = resp.hovered() && style != ButtonStyle::Disabled;
+    let p = ui.painter();
+    match style {
+        ButtonStyle::Round => {
+            let fill = if hovered {
+                Color32::from_rgba_premultiplied(51, 51, 51, 51)
+            } else {
+                OVERLAY_16
+            };
+            p.circle_filled(rect.center(), size.x / 2.0, fill);
+        }
+        ButtonStyle::Disabled => {
+            let fill = if hovered {
+                Color32::from_rgba_premultiplied(51, 51, 51, 51)
+            } else {
+                OVERLAY_16
+            };
+            p.rect_filled(rect, Rounding::same(RADIUS), fill);
+        }
+        ButtonStyle::Bare => {}
+    }
+    let col = match style {
+        ButtonStyle::Disabled => TEXT_MUTED,
+        _ if hovered || style == ButtonStyle::Round => Color32::WHITE,
+        _ => TEXT_PRIMARY,
+    };
+    paint_play_icon(p, rect.center(), icon, col);
+    resp.on_hover_text(tip)
+}
+
+fn paint_play_icon(p: &egui::Painter, c: Pos2, icon: PlayIcon, col: Color32) {
+    let st = Stroke::new(1.5_f32, col);
+    let tri = |p: &egui::Painter, cx: f32, half: f32, right: bool| {
+        let d = if right { 1.0 } else { -1.0 };
+        p.add(Shape::convex_polygon(
+            vec![
+                Pos2::new(cx + d * half, c.y),
+                Pos2::new(cx - d * half, c.y - half * 1.2),
+                Pos2::new(cx - d * half, c.y + half * 1.2),
+            ],
+            col,
+            Stroke::NONE,
+        ));
+    };
+    match icon {
+        PlayIcon::Play => tri(p, c.x + 1.0, 6.0, true),
+        PlayIcon::Pause => {
+            for dx in [-3.5_f32, 3.5] {
+                p.rect_filled(
+                    Rect::from_center_size(Pos2::new(c.x + dx, c.y), Vec2::new(3.0, 11.0)),
+                    0.0,
+                    col,
+                );
+            }
+        }
+        PlayIcon::Rewind => {
+            p.line_segment(
+                [
+                    Pos2::new(c.x - 5.0, c.y - 5.0),
+                    Pos2::new(c.x - 5.0, c.y + 5.0),
+                ],
+                st,
+            );
+            tri(p, c.x + 1.0, 4.5, false);
+        }
+        PlayIcon::Options => {
+            for dx in [-5.0_f32, 0.0, 5.0] {
+                p.circle_filled(Pos2::new(c.x + dx, c.y), 1.4, col);
+            }
+        }
+        PlayIcon::FindSimilar => {
+            p.circle_stroke(Pos2::new(c.x - 3.0, c.y), 4.5, st);
+            p.circle_stroke(Pos2::new(c.x + 3.0, c.y), 4.5, st);
+        }
+        PlayIcon::PlaceIt => {
+            p.circle_stroke(c, 3.0, st);
+            p.circle_stroke(c, 6.5, Stroke::new(1.0_f32, col));
+        }
+        PlayIcon::ShapeIt => {
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    Pos2::new(
+                        c.x - 7.0 + t * 14.0,
+                        c.y - (t * std::f32::consts::TAU).sin() * 4.5,
+                    )
+                })
+                .collect();
+            p.add(Shape::line(pts, st));
+        }
+        PlayIcon::CloudBridge => {
+            p.circle_stroke(Pos2::new(c.x - 3.0, c.y + 1.0), 3.5, st);
+            p.circle_stroke(Pos2::new(c.x + 3.0, c.y - 1.0), 4.0, st);
+        }
+    }
+}
+
+/// loopModeIcon: 8x8 badge pinned to the play button's bottom-right (audioEditorView.py:4100-4108).
+fn paint_loop_badge(p: &egui::Painter, r: Rect) {
+    p.rect_filled(r, Rounding::same(2.0), Color32::from_rgb(100, 100, 100));
+    p.circle_stroke(r.center(), 2.0, Stroke::new(1.0_f32, Color32::WHITE));
+}
+
+#[derive(Clone, Copy)]
+enum StripIcon {
+    Spectrogram,
+    Waveform,
+    Compact,
+}
+
+/// 16x16 toggle in the info strip; returns true when clicked.
+fn strip_toggle(ui: &mut Ui, icon: StripIcon, on: &mut bool, tip: &str) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, Rounding::same(RADIUS), OVERLAY_12);
+    }
+    let col = if *on { ACCENT_BLUE } else { TEXT_SECONDARY };
+    let st = Stroke::new(1.2_f32, col);
+    let c = rect.center();
+    match icon {
+        StripIcon::Spectrogram => {
+            for (i, h) in [3.0_f32, 6.0, 4.0].iter().enumerate() {
+                let x = c.x - 3.0 + i as f32 * 3.0;
+                p.line_segment([Pos2::new(x, c.y + 4.0), Pos2::new(x, c.y + 4.0 - h)], st);
+            }
+        }
+        StripIcon::Waveform => {
+            for (i, h) in [2.0_f32, 5.0, 3.0, 6.0].iter().enumerate() {
+                let x = c.x - 4.5 + i as f32 * 3.0;
+                p.line_segment([Pos2::new(x, c.y - h), Pos2::new(x, c.y + h)], st);
+            }
+        }
+        StripIcon::Compact => {
+            let (a, b) = if *on { (-3.0, 3.0) } else { (3.0, -3.0) };
+            p.line_segment([Pos2::new(c.x - 4.0, c.y + a), Pos2::new(c.x, c.y + b)], st);
+            p.line_segment([Pos2::new(c.x, c.y + b), Pos2::new(c.x + 4.0, c.y + a)], st);
+        }
+    }
+    let clicked = resp.clicked();
+    resp.on_hover_text(tip);
+    if clicked {
+        *on = !*on;
+    }
+    clicked
 }

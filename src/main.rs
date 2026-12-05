@@ -6,6 +6,8 @@ use ui::SFXCraftApp;
 
 impl eframe::App for SFXCraftApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.apply_shot_scene(ctx);
         self.ui_frame(ctx);
 
         // Automated --screenshot <file.png> support:

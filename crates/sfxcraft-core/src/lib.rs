@@ -178,33 +178,174 @@ impl ExportGainMode {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// File list columns in model order. The hidden icon column 0 is not listed; the star/menu
+/// zone is always drawn by the list itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileColumn {
+    Name,
+    Duration,
+    Format,
+    Channels,
+    Library,
+    Description,
+    Originator,
+    Tape,
+    Scene,
+    Take,
+    Note,
+    Project,
+    Category,
+    Reference,
+    OriginationDate,
+    DateAdded,
+    FileFormat,
+    FilePath,
+    SmartDescription,
+    UcsCategory,
+    UcsSubCategory,
+    UcsFxName,
+    UcsCreatorId,
+    UcsSourceId,
+    UcsUserCategory,
+    UcsVendorCategory,
+    UcsUserData,
+}
+
+impl FileColumn {
+    pub const ALL: [FileColumn; 27] = [
+        FileColumn::Name,
+        FileColumn::Duration,
+        FileColumn::Format,
+        FileColumn::Channels,
+        FileColumn::Library,
+        FileColumn::Description,
+        FileColumn::Originator,
+        FileColumn::Tape,
+        FileColumn::Scene,
+        FileColumn::Take,
+        FileColumn::Note,
+        FileColumn::Project,
+        FileColumn::Category,
+        FileColumn::Reference,
+        FileColumn::OriginationDate,
+        FileColumn::DateAdded,
+        FileColumn::FileFormat,
+        FileColumn::FilePath,
+        FileColumn::SmartDescription,
+        FileColumn::UcsCategory,
+        FileColumn::UcsSubCategory,
+        FileColumn::UcsFxName,
+        FileColumn::UcsCreatorId,
+        FileColumn::UcsSourceId,
+        FileColumn::UcsUserCategory,
+        FileColumn::UcsVendorCategory,
+        FileColumn::UcsUserData,
+    ];
+
+    /// Header text as stored in the reference model (the list upper-cases it for display).
+    pub fn label(self) -> &'static str {
+        match self {
+            FileColumn::Name => "Name",
+            FileColumn::Duration => "Duration",
+            FileColumn::Format => "Format",
+            FileColumn::Channels => "Channels",
+            FileColumn::Library => "Library",
+            FileColumn::Description => "Description",
+            FileColumn::Originator => "Originator",
+            FileColumn::Tape => "Tape",
+            FileColumn::Scene => "Scene",
+            FileColumn::Take => "Take",
+            FileColumn::Note => "Note",
+            FileColumn::Project => "Project",
+            FileColumn::Category => "Category",
+            FileColumn::Reference => "Reference",
+            FileColumn::OriginationDate => "Origination Date",
+            FileColumn::DateAdded => "Date Added",
+            FileColumn::FileFormat => "File Format",
+            FileColumn::FilePath => "File Path",
+            FileColumn::SmartDescription => "Smart Description",
+            FileColumn::UcsCategory => "UCS Category",
+            FileColumn::UcsSubCategory => "UCS SubCategory",
+            FileColumn::UcsFxName => "UCS FXName",
+            FileColumn::UcsCreatorId => "UCS CreatorID",
+            FileColumn::UcsSourceId => "UCS SourceID",
+            FileColumn::UcsUserCategory => "UCS UserCategory",
+            FileColumn::UcsVendorCategory => "UCS VendorCategory",
+            FileColumn::UcsUserData => "UCS UserData",
+        }
+    }
+
+    pub fn default_width(self) -> f32 {
+        match self {
+            FileColumn::Name => 240.0,
+            FileColumn::Duration => 72.0,
+            FileColumn::Format => 80.0,
+            FileColumn::Channels => 80.0,
+            FileColumn::Library => 200.0,
+            FileColumn::Description => 260.0,
+            FileColumn::FilePath | FileColumn::SmartDescription => 260.0,
+            FileColumn::OriginationDate | FileColumn::DateAdded => 130.0,
+            FileColumn::Tape | FileColumn::Scene | FileColumn::Take => 80.0,
+            _ => 120.0,
+        }
+    }
+
+    /// Value shown in this column. Columns SFXCraft has no data for read as empty.
+    pub fn cell_text(self, s: &SoundItem) -> String {
+        match self {
+            FileColumn::Name => s.name.clone(),
+            FileColumn::Duration => s.duration_label(),
+            FileColumn::Format => s.format_label(),
+            FileColumn::Channels => s.channels.to_string(),
+            FileColumn::Library => s.library_path.clone(),
+            FileColumn::Description | FileColumn::SmartDescription => s.description.clone(),
+            FileColumn::Category => s.category.clone(),
+            FileColumn::FileFormat => s.file_format.clone(),
+            FileColumn::FilePath => s
+                .file_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            FileColumn::UcsCategory => s.ucs_code.clone(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// Which file list columns are shown, kept in model order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ColumnVisibility {
-    pub name: bool,
-    pub duration: bool,
-    pub format: bool,
-    pub channels: bool,
-    pub library: bool,
-    pub description: bool,
-    pub category: bool,
-    pub file_format: bool,
-    pub file_path: bool,
-    pub ucs_category: bool,
+    pub shown: Vec<FileColumn>,
+}
+
+impl ColumnVisibility {
+    pub fn has(&self, col: FileColumn) -> bool {
+        self.shown.contains(&col)
+    }
+
+    pub fn set(&mut self, col: FileColumn, on: bool) {
+        self.shown.retain(|c| *c != col);
+        if on {
+            self.shown.push(col);
+            self.shown
+                .sort_by_key(|c| FileColumn::ALL.iter().position(|a| a == c));
+        }
+    }
 }
 
 impl Default for ColumnVisibility {
     fn default() -> Self {
         Self {
-            name: true,
-            duration: true,
-            format: true,
-            channels: true,
-            library: true,
-            description: true,
-            category: true,
-            file_format: false,
-            file_path: false,
-            ucs_category: false,
+            shown: vec![
+                FileColumn::Name,
+                FileColumn::Duration,
+                FileColumn::Format,
+                FileColumn::Channels,
+                FileColumn::Library,
+                FileColumn::Description,
+                FileColumn::Category,
+            ],
         }
     }
 }
@@ -238,6 +379,9 @@ pub struct AppSettings {
     pub export_replace_spaces: bool,
     pub force_ucs_naming: bool,
     pub columns: ColumnVisibility,
+    /// File list font scale: 0 = 12px compact rows, 1 = 14px, 2 = 16px.
+    pub file_list_font_size: u8,
+    pub file_list_grid_lines: bool,
     pub search_mode: SearchMode,
     pub search_bar_size: f32,
     pub smart_sort: bool,
@@ -274,6 +418,8 @@ impl Default for AppSettings {
             export_replace_spaces: false,
             force_ucs_naming: false,
             columns: ColumnVisibility::default(),
+            file_list_font_size: 1,
+            file_list_grid_lines: false,
             search_mode: SearchMode::Balanced,
             search_bar_size: 420.0, // Normal per the Search bar size menu
             smart_sort: false,

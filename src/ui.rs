@@ -398,6 +398,29 @@ impl SFXCraftApp {
         }
     }
 
+    /// Rebuild the library from the configured folders (also the tab Reload action).
+    pub fn rescan_local_folders(&mut self, now: f64) {
+        self.sounds = if self.local_folders.is_empty() {
+            build_demo_library()
+        } else {
+            Vec::new()
+        };
+        for f in &self.local_folders {
+            if f.exists() {
+                self.sounds.extend(scan_local_folder(f));
+            }
+        }
+        for s in &self.sounds {
+            self.enabled_packs
+                .entry(s.pack_name.clone())
+                .or_insert(true);
+        }
+        self.set_toast(
+            format!("Library synced: {} sounds", self.sounds.len()),
+            now,
+        );
+    }
+
     pub fn add_local_folder_dialog(&mut self, now: f64) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(folder) = rfd::FileDialog::new()
@@ -709,6 +732,8 @@ impl SFXCraftApp {
             ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
         }
 
+        self.handle_tab_shortcuts(ctx, now);
+
         // Keyboard shortcuts (when not typing in a text box)
         if !ctx.wants_keyboard_input() {
             let mut action_play = false;
@@ -1002,20 +1027,7 @@ impl SFXCraftApp {
                     Self::menu_item_visuals(ui);
                     if ui.button("Rescan Local Folders").clicked() {
                         ui.close_menu();
-                        self.sounds = if self.local_folders.is_empty() {
-                            build_demo_library()
-                        } else {
-                            Vec::new()
-                        };
-                        for f in &self.local_folders {
-                            if f.exists() {
-                                self.sounds.extend(scan_local_folder(f));
-                            }
-                        }
-                        self.set_toast(
-                            format!("Library synced: {} sounds", self.sounds.len()),
-                            now,
-                        );
+                        self.rescan_local_folders(now);
                     }
                     if ui.button("Column Settings...").clicked() {
                         ui.close_menu();

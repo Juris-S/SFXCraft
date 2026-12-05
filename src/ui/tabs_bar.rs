@@ -10,6 +10,7 @@ use super::*;
 use egui::{Order, Response, UiBuilder};
 
 const SCROLL_SECS: f64 = 0.3; // scroll animation 300ms OutQuad
+const SLIDE_SECS: f64 = 0.2; // removal slide 200ms InOutCubic
 
 #[derive(Clone, Copy)]
 enum TabAction {
@@ -25,6 +26,34 @@ enum Chevron {
     Left,
     Right,
     Down,
+}
+
+fn ease_in_out_cubic(t: f64) -> f64 {
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// Slide a tab to its slot over SLIDE_SECS (InOutCubic), so a removal, insert
+/// or reorder moves the neighbours instead of snapping (TabButton.animateMovePos).
+fn slide_x(ui: &Ui, tab_id: usize, target: f32, now: f64) -> f32 {
+    let id = Id::new(("tab_slide", tab_id));
+    let (start, goal, t0): (f32, f32, f64) =
+        ui.data(|d| d.get_temp(id))
+            .unwrap_or((target, target, f64::NEG_INFINITY));
+    let p = ease_in_out_cubic(((now - t0) / SLIDE_SECS).clamp(0.0, 1.0)) as f32;
+    let cur = start + (goal - start) * p;
+    if (goal - target).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, (cur, target, now)));
+        ui.ctx().request_repaint();
+        return cur;
+    }
+    if p < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    cur
 }
 
 fn ease_out_quad(t: f64) -> f64 {
@@ -107,6 +136,48 @@ fn side_button(ui: &mut Ui, rect: Rect, id: Id, tip: &str) -> Response {
 }
 
 impl SFXCraftApp {
+    /// Window-level tab shortcuts (mainWindow.py:75-103, 325-330): Ctrl+T add,
+    /// Ctrl+W close, Ctrl+Tab and Ctrl+Shift+Tab cycle, Ctrl+1..9 choose, F5 reload.
+    pub fn handle_tab_shortcuts(&mut self, ctx: &egui::Context, now: f64) {
+        use egui::Modifiers;
+        let (ctrl, shift) = (Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT);
+        let n = self.tabs.len();
+        let active = self.active_tab.min(n - 1);
+        let prev = ctx.input_mut(|i| i.consume_key(shift, Key::Tab));
+        let next = !prev && ctx.input_mut(|i| i.consume_key(ctrl, Key::Tab));
+        if prev {
+            self.active_tab = (active + n - 1) % n;
+        } else if next {
+            self.active_tab = (active + 1) % n;
+        }
+        if ctx.input_mut(|i| i.consume_key(ctrl, Key::T)) {
+            self.apply_tab_action(TabAction::AddRight(n - 1), now);
+        }
+        if ctx.input_mut(|i| i.consume_key(ctrl, Key::W)) {
+            self.apply_tab_action(TabAction::Close(active), now);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
+            self.apply_tab_action(TabAction::Reload, now);
+        }
+        for (k, key) in [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if k < n && ctx.input_mut(|i| i.consume_key(ctrl, key)) {
+                self.active_tab = k;
+            }
+        }
+    }
     pub fn tab_limit_reached(&self) -> bool {
         self.tabs.len() >= TABS_MAX
     }
@@ -149,7 +220,7 @@ impl SFXCraftApp {
                 let t = self.tabs[i].clone();
                 self.insert_tab(i + 1, t.view, t.title, t.search_query);
             }
-            TabAction::Reload => self.set_toast("Tab reloaded", now),
+            TabAction::Reload => self.rescan_local_folders(now),
             TabAction::Close(i) => self.close_tab(i),
             TabAction::CloseAll => {
                 self.tabs.truncate(1);
@@ -232,9 +303,10 @@ impl SFXCraftApp {
         ui.allocate_new_ui(UiBuilder::new().max_rect(view_rect), |ui| {
             ui.set_clip_rect(view_rect.intersect(ui.clip_rect()));
             for i in 0..n {
+                let slot_x = i as f32 * (TAB_W + TAB_GAP);
                 let rect = Rect::from_min_size(
                     Pos2::new(
-                        view_rect.left() + i as f32 * (TAB_W + TAB_GAP) - offset,
+                        view_rect.left() + slide_x(ui, self.tabs[i].id, slot_x, now) - offset,
                         view_rect.top(),
                     ),
                     Vec2::new(TAB_W, TAB_H),

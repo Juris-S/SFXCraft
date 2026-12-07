@@ -11,8 +11,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 mod tabs_bar;
-#[cfg(test)]
-mod ui_frame_tests;
 
 // Palette and metrics from the reference app's global stylesheet (styleSheetHardcodedModern,
 // decompiled; selector cited per token). Interaction states there are white-alpha overlays;

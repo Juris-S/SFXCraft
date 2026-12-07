@@ -124,6 +124,8 @@ Contributions are welcome: code, documentation, sounds, tests and translations. 
 
 Found a bug or have an idea? Open an issue.
 
+Questions about the project or licensing: [hello@sfxcraft.co.uk](mailto:hello@sfxcraft.co.uk). Help using SFXCraft: [support@sfxcraft.co.uk](mailto:support@sfxcraft.co.uk).
+
 ## Licence
 
 SFXCraft is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`).
@@ -135,4 +137,6 @@ The "SFXCraft" name and logos are trademarks of Paradigm Shifters (<https://para
 ## Links
 
 - Website: [sfxcraft.co.uk](https://sfxcraft.co.uk)
+- Contact: [hello@sfxcraft.co.uk](mailto:hello@sfxcraft.co.uk)
+- Support: [support@sfxcraft.co.uk](mailto:support@sfxcraft.co.uk)
 - Source: [github.com/Juris-S/SFXCraft](https://github.com/Juris-S/SFXCraft)

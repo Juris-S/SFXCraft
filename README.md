@@ -116,6 +116,8 @@ SFXCraft follows the shared SFXCraft design system, also used by the [website](h
 - **Independent:** built in the open by independent developers, with no lock-in.
 - **Purposeful:** every control earns its place. Compact where you work, calm where you read.
 
+The logo is an impact wave: silence, a hit, then a decaying ring-out. Its geometry and how to regenerate the icon files are in [assets/ICON.md](assets/ICON.md).
+
 ## Contributing
 
 Contributions are welcome: code, documentation, sounds, tests and translations. Before your first pull request, read the [Contributor Licence Agreement](CLA.md). You keep copyright in your contributions, and you sign once by commenting on your pull request.

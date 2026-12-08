@@ -47,7 +47,14 @@ pub fn cached_sounds(cache: &ScanCache, folders: &[PathBuf]) -> Vec<SoundItem> {
         under.sort_by(|a, b| a.path.cmp(&b.path));
         out.extend(under.into_iter().map(|e| e.item.clone()));
     }
+    dedupe_by_id(&mut out);
     out
+}
+
+/// Overlapping roots reach the same file twice; keep the first occurrence of each id.
+fn dedupe_by_id(sounds: &mut Vec<SoundItem>) {
+    let mut seen = std::collections::HashSet::new();
+    sounds.retain(|s| seen.insert(s.id.clone()));
 }
 
 fn run_scan(folders: &[PathBuf], prev: &ScanCache) -> IndexResult {
@@ -60,6 +67,7 @@ fn run_scan(folders: &[PathBuf], prev: &ScanCache) -> IndexResult {
             cache.extend(c);
         }
     }
+    dedupe_by_id(&mut sounds);
     IndexResult { sounds, cache }
 }
 
@@ -124,6 +132,10 @@ impl SFXCraftApp {
     }
 
     fn apply_index(&mut self, result: IndexResult, now: f64) {
+        // Last folder removed while a scan was in flight: its results are stale.
+        if self.local_folders.is_empty() {
+            return;
+        }
         self.index_cache = result.cache;
         if self.screenshot_path.is_none() {
             save_index(&self.index_cache);

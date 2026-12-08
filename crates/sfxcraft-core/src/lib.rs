@@ -89,6 +89,76 @@ pub struct CuratedCollection {
     pub motif: &'static str,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AppTheme {
+    #[default]
+    Orange,
+    ModernBlue,
+}
+
+impl AppTheme {
+    pub const ALL: [AppTheme; 2] = [AppTheme::Orange, AppTheme::ModernBlue];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AppTheme::Orange => "SFXCraft Orange",
+            AppTheme::ModernBlue => "Modern Blue",
+        }
+    }
+}
+
+/// DiceBear CC0 1.0 avatar style used for collection cards (generated natively offline).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CollectionArtStyle {
+    #[default]
+    ShapeGrid,
+    Shapes,
+    Rings,
+    Glass,
+    Waves,
+    Triangles,
+    Blobs,
+    Constellation,
+    Planets,
+    Identicon,
+    Marbles,
+    Weave,
+}
+
+impl CollectionArtStyle {
+    pub const ALL: [CollectionArtStyle; 12] = [
+        CollectionArtStyle::ShapeGrid,
+        CollectionArtStyle::Shapes,
+        CollectionArtStyle::Rings,
+        CollectionArtStyle::Glass,
+        CollectionArtStyle::Waves,
+        CollectionArtStyle::Triangles,
+        CollectionArtStyle::Blobs,
+        CollectionArtStyle::Constellation,
+        CollectionArtStyle::Planets,
+        CollectionArtStyle::Identicon,
+        CollectionArtStyle::Marbles,
+        CollectionArtStyle::Weave,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CollectionArtStyle::ShapeGrid => "Shape Grid",
+            CollectionArtStyle::Shapes => "Shapes",
+            CollectionArtStyle::Rings => "Rings",
+            CollectionArtStyle::Glass => "Glass",
+            CollectionArtStyle::Waves => "Waves",
+            CollectionArtStyle::Triangles => "Triangles",
+            CollectionArtStyle::Blobs => "Blobs",
+            CollectionArtStyle::Constellation => "Constellation",
+            CollectionArtStyle::Planets => "Planets",
+            CollectionArtStyle::Identicon => "Identicon",
+            CollectionArtStyle::Marbles => "Marbles",
+            CollectionArtStyle::Weave => "Weave",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PitchSliderMode {
     Semitones,
@@ -402,6 +472,8 @@ impl Default for ColumnVisibility {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)] // settings gain fields over time; old saves load with defaults for new keys
 pub struct AppSettings {
+    pub theme: AppTheme,
+    pub collection_art_style: CollectionArtStyle,
     pub selected_audio_device: Option<String>,
     pub autoplay: bool,
     pub start_from_first_transient: bool,
@@ -441,6 +513,8 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            theme: AppTheme::default(),
+            collection_art_style: CollectionArtStyle::default(),
             selected_audio_device: None,
             autoplay: true,
             start_from_first_transient: true,
@@ -480,6 +554,7 @@ impl Default for AppSettings {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
+    Appearance,
     AudioDevice,
     Playback,
     Waveform,

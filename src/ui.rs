@@ -489,6 +489,35 @@ impl SFXCraftApp {
         }
     }
 
+    /// Drop a configured root, forget its cached files, and fall back to the demo
+    /// library when it was the last one.
+    pub fn remove_local_folder(&mut self, idx: usize, now: f64) {
+        if idx >= self.local_folders.len() {
+            return;
+        }
+        let removed = self.local_folders.remove(idx);
+        let remaining = self.local_folders.clone();
+        let covered = |p: &std::path::Path| remaining.iter().any(|f| p.starts_with(f));
+        self.index_cache.retain(|path, _| covered(path));
+        self.sounds
+            .retain(|s| s.file_path.as_deref().map_or(!s.is_local_disk, covered));
+        if let Some(name) = removed.file_name().and_then(|n| n.to_str()) {
+            self.expanded_packs.remove(name);
+        }
+        if self.local_folders.is_empty() {
+            self.sounds = build_demo_library();
+            for s in &self.sounds {
+                self.enabled_packs
+                    .entry(s.pack_name.clone())
+                    .or_insert(true);
+            }
+        } else {
+            self.request_index(false);
+        }
+        self.save_state();
+        self.set_toast(format!("Removed folder {}", removed.display()), now);
+    }
+
     pub fn add_local_folder_dialog(&mut self, now: f64) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(folder) = rfd::FileDialog::new()
@@ -1956,6 +1985,7 @@ impl SFXCraftApp {
 
             let tree = self.pack_tree();
             let current_view = self.current_tab().view.clone();
+            let mut remove_folder_idx: Option<usize> = None;
             let row_step = 24.0 + ui.spacing().item_spacing.y;
             for (pack, subfolders) in tree {
                 let expanded = self.expanded_packs.contains(&pack);
@@ -1977,8 +2007,21 @@ impl SFXCraftApp {
                     }
                     let enabled = self.enabled_packs.entry(pack.clone()).or_insert(true);
                     themed_checkbox(ui, enabled, &t);
-                    if sidebar_row(ui, &pack, is_pack_selected, SidebarIcon::Folder, &t) {
+                    let resp =
+                        sidebar_row_resp(ui, &pack, is_pack_selected, SidebarIcon::Folder, &t);
+                    if resp.clicked() {
                         self.navigate_current_tab(ViewKind::Pack(pack.clone()), pack.clone());
+                    }
+                    let root_idx = self.local_folders.iter().position(|f| {
+                        f.file_name().and_then(|n| n.to_str()) == Some(pack.as_str())
+                    });
+                    if let Some(idx) = root_idx {
+                        resp.context_menu(|ui| {
+                            if ui.button("Remove folder from library").clicked() {
+                                ui.close_menu();
+                                remove_folder_idx = Some(idx);
+                            }
+                        });
                     }
                 });
 
@@ -2022,6 +2065,10 @@ impl SFXCraftApp {
             }
 
             ui.add_space(14.0);
+
+            if let Some(idx) = remove_folder_idx {
+                self.remove_local_folder(idx, now);
+            }
 
             // COLLECTIONS header
             ui.horizontal(|ui| {
@@ -4048,15 +4095,34 @@ impl SFXCraftApp {
                             self.removed_ids.clear();
                             self.save_state();
                         }
+                        let mut remove_idx = None;
+                        egui::Grid::new("local_folders_grid")
+                            .num_columns(2)
+                            .spacing([24.0, 6.0])
+                            .show(ui, |ui| {
+                                for (i, f) in self.local_folders.iter().enumerate() {
+                                    ui.label(
+                                        RichText::new(f.display().to_string())
+                                            .color(t.text_primary),
+                                    );
+                                    if ui.small_button("Remove").clicked() {
+                                        remove_idx = Some(i);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        if let Some(i) = remove_idx {
+                            self.remove_local_folder(i, now);
+                        }
                         ui.add_space(8.0);
+                        ui.spacing_mut().button_padding = Vec2::new(16.0, 6.0);
                         if ui
                             .add(
                                 egui::Button::new(
                                     RichText::new("Add Local Folder").color(t.on_accent),
                                 )
                                 .fill(t.accent)
-                                .rounding(Rounding::same(14.0))
-                                .min_size(Vec2::new(160.0, 28.0)),
+                                .rounding(Rounding::same(RADIUS)),
                             )
                             .clicked()
                         {
@@ -4251,6 +4317,16 @@ fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Respo
 }
 
 fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, icon: SidebarIcon, t: &UiTokens) -> bool {
+    sidebar_row_resp(ui, label, selected, icon, t).clicked()
+}
+
+fn sidebar_row_resp(
+    ui: &mut Ui,
+    label: &str,
+    selected: bool,
+    icon: SidebarIcon,
+    t: &UiTokens,
+) -> egui::Response {
     let width = ui.available_width().max(24.0);
     let desired = Vec2::new(width, 24.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
@@ -4310,11 +4386,11 @@ fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, icon: SidebarIcon, t: &
     ui.painter()
         .with_clip_rect(rect)
         .galley(text_pos, galley, text_col);
-    let clicked = resp.clicked();
     if truncated {
-        resp.on_hover_text(label);
+        resp.on_hover_text(label)
+    } else {
+        resp
     }
-    clicked
 }
 
 fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32, t: &UiTokens) -> bool {

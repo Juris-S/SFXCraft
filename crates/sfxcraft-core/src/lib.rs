@@ -559,6 +559,7 @@ pub enum SettingsSection {
     Appearance,
     AudioDevice,
     Playback,
+    Operation,
     Waveform,
     Plugins,
     Export,

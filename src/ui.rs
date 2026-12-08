@@ -3961,6 +3961,11 @@ impl SFXCraftApp {
                                 self.save_state();
                             }
                         });
+                        setting_row(ui, "Tab groups", &t, |ui| {
+                            if ui.button("Manage tab groups…").clicked() {
+                                self.manage_groups_open = true;
+                            }
+                        });
                         ui.add_space(18.0);
                     }
 

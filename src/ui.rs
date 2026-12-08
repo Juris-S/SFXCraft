@@ -96,6 +96,23 @@ const FL_ZONE_W: f32 = FL_STAR_END;
 const FL_HEADER_H: f32 = 24.0;
 /// Selected row background #0659C3.
 const FL_SELECTED_BG: Color32 = Color32::from_rgb(6, 89, 195);
+/// Header section divider: 1px BORDER_SUBTLE, inset from the header's top and bottom edges.
+const FL_HEADER_DIVIDER_INSET: f32 = 5.0;
+const FL_HEADER_DIVIDER_W: f32 = 1.0;
+/// Column reorder drag: slot marker is FL_SELECTED_BG, 2px, same inset as the dividers;
+/// the dragged header gets a 0.055 white wash.
+const FL_DRAG_MARKER_W: f32 = 2.0;
+const FL_DRAG_WASH: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
+/// Column resize grip hit width and minimum column width (min lives in core).
+const FL_RESIZE_GRIP_W: f32 = 8.0;
+/// 24x24 icon buttons in the file list top bar (font size cycle).
+const FL_TOPBAR_BTN: f32 = 24.0;
+/// Segmented choice in Settings (e.g. font size): equal fixed segments, text centred.
+const SEG_W: f32 = 72.0;
+const SEG_H: f32 = 24.0;
+const SEG_GAP: f32 = 4.0;
+/// egui centres text on the font line box, which sits ~1px low; nudge for optical centring.
+const TEXT_OPTICAL_NUDGE_Y: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum RowAction {
@@ -2411,6 +2428,35 @@ impl SFXCraftApp {
                         .size(FONT_H2)
                         .color(TEXT_SECONDARY),
                 );
+                ui.add_space(6.0);
+                // 24x24 font size cycle: small -> medium -> large -> small.
+                let level = self.settings.file_list_font_size.min(2) as usize;
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(FL_TOPBAR_BTN), Sense::click());
+                let resp = resp.on_hover_text(format!(
+                    "File list font size: {} (click to change)",
+                    ["Small", "Medium", "Large"][level]
+                ));
+                let bg = if resp.hovered() {
+                    BG_CARD_HOVER
+                } else {
+                    BG_CARD
+                };
+                ui.painter().rect_filled(rect, Rounding::same(4.0), bg);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "A",
+                    FontId::proportional([10.0, 13.0, 16.0][level]),
+                    if resp.hovered() {
+                        Color32::WHITE
+                    } else {
+                        TEXT_SECONDARY
+                    },
+                );
+                if resp.clicked() {
+                    self.settings.file_list_font_size = ((level + 1) % 3) as u8;
+                    self.save_state();
+                }
             });
         });
 
@@ -2518,8 +2564,8 @@ impl SFXCraftApp {
                     // Thin divider, inset top and bottom, so sections read as separate.
                     ui.painter().vline(
                         r.right() - 0.5,
-                        (r.top() + 5.0)..=(r.bottom() - 5.0),
-                        Stroke::new(1.0_f32, BORDER_SUBTLE),
+                        (r.top() + FL_HEADER_DIVIDER_INSET)..=(r.bottom() - FL_HEADER_DIVIDER_INSET),
+                        Stroke::new(FL_HEADER_DIVIDER_W, BORDER_SUBTLE),
                     );
 
                     // Drag the header body to reorder; a line marks the drop slot.
@@ -2547,12 +2593,13 @@ impl SFXCraftApp {
                                 ui.painter().rect_filled(
                                     r,
                                     Rounding::ZERO,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                    FL_DRAG_WASH,
                                 );
                                 ui.painter().vline(
                                     line_x,
-                                    (hrect.top() + 5.0)..=(hrect.bottom() - 5.0),
-                                    Stroke::new(2.0_f32, FL_SELECTED_BG),
+                                    (hrect.top() + FL_HEADER_DIVIDER_INSET)
+                                        ..=(hrect.bottom() - FL_HEADER_DIVIDER_INSET),
+                                    Stroke::new(FL_DRAG_MARKER_W, FL_SELECTED_BG),
                                 );
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                             }
@@ -2562,7 +2609,7 @@ impl SFXCraftApp {
                     // Right-edge grip resizes the column.
                     let grip = Rect::from_min_size(
                         Pos2::new(r.right() - 4.0, r.top()),
-                        Vec2::new(8.0, FL_HEADER_H),
+                        Vec2::new(FL_RESIZE_GRIP_W, FL_HEADER_H),
                     );
                     let grip_resp = ui.interact(
                         grip,
@@ -2573,8 +2620,8 @@ impl SFXCraftApp {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
                         ui.painter().vline(
                             r.right() - 0.5,
-                            (r.top() + 5.0)..=(r.bottom() - 5.0),
-                            Stroke::new(1.0_f32, TEXT_SECONDARY),
+                            (r.top() + FL_HEADER_DIVIDER_INSET)..=(r.bottom() - FL_HEADER_DIVIDER_INSET),
+                            Stroke::new(FL_HEADER_DIVIDER_W, TEXT_SECONDARY),
                         );
                     }
                     if grip_resp.dragged() {
@@ -3618,6 +3665,8 @@ impl SFXCraftApp {
                                 .selected_text(&self.audio.device_name)
                                 .width(280.0)
                                 .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, Color32::WHITE);
                                     for dev in devices {
                                         if ui
                                             .selectable_label(
@@ -3802,15 +3851,37 @@ impl SFXCraftApp {
                             });
                         ui.add_space(10.0);
                         setting_row(ui, "File list font size", |ui| {
+                            // Equal-size segments with centred text, so the active block's
+                            // padding is identical whichever option is selected.
+                            ui.spacing_mut().item_spacing.x = SEG_GAP;
                             for (i, label) in ["Small", "Medium", "Large"].iter().enumerate() {
-                                if ui
-                                    .selectable_label(
-                                        self.settings.file_list_font_size as usize == i,
-                                        *label,
-                                    )
-                                    .clicked()
-                                {
+                                let active = self.settings.file_list_font_size as usize == i;
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(SEG_W, SEG_H), Sense::click());
+                                let fill = if active {
+                                    ACCENT_BLUE
+                                } else if resp.hovered() {
+                                    BG_CARD_HOVER
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                ui.painter().rect_filled(rect, Rounding::same(4.0), fill);
+                                // egui centres on the font's line box, which sits ~1px low
+                                // for this font; nudge up so the glyphs look centred.
+                                ui.painter().text(
+                                    rect.center() - Vec2::new(0.0, TEXT_OPTICAL_NUDGE_Y),
+                                    egui::Align2::CENTER_CENTER,
+                                    *label,
+                                    FontId::proportional(FONT_BODY),
+                                    if active {
+                                        Color32::WHITE
+                                    } else {
+                                        TEXT_SECONDARY
+                                    },
+                                );
+                                if resp.clicked() {
                                     self.settings.file_list_font_size = i as u8;
+                                    self.save_state();
                                 }
                             }
                         });

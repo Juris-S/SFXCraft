@@ -508,6 +508,7 @@ pub struct AppSettings {
     pub smart_sort: bool,
     pub thesaurus: bool,
     pub search_in: SearchIn,
+    pub restore_tabs: RestoreTabsMode,
 }
 
 impl Default for AppSettings {
@@ -548,11 +549,12 @@ impl Default for AppSettings {
             smart_sort: false,
             thesaurus: true, // checked by default per the toggles row
             search_in: SearchIn::AllColumns,
+            restore_tabs: RestoreTabsMode::Ask,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SettingsSection {
     Appearance,
     AudioDevice,
@@ -565,7 +567,7 @@ pub enum SettingsSection {
     Ucs,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ViewKind {
     Home,
     AllLocal,
@@ -585,6 +587,46 @@ pub struct BrowserTab {
     pub title: String,
     pub view: ViewKind,
     pub search_query: String,
+}
+
+/// A tab reduced to what survives a restart (the live `BrowserTab` also has a runtime id).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedTab {
+    pub title: String,
+    pub view: ViewKind,
+    pub search_query: String,
+}
+
+/// A named set of tabs the user saved to reopen later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabGroup {
+    pub name: String,
+    pub tabs: Vec<SavedTab>,
+}
+
+/// What to do with last session's tabs on launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RestoreTabsMode {
+    #[default]
+    Ask,
+    Always,
+    Never,
+}
+
+impl RestoreTabsMode {
+    pub const ALL: [RestoreTabsMode; 3] = [
+        RestoreTabsMode::Ask,
+        RestoreTabsMode::Always,
+        RestoreTabsMode::Never,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RestoreTabsMode::Ask => "Ask every time",
+            RestoreTabsMode::Always => "Always restore",
+            RestoreTabsMode::Never => "Never restore",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -638,6 +680,11 @@ pub struct PersistedState {
     /// Sounds the user removed from the library view (files stay on disk).
     #[serde(default)]
     pub removed_ids: HashSet<String>,
+    #[serde(default)]
+    pub tab_groups: Vec<TabGroup>,
+    /// Tabs open at last exit, for the restore-on-startup setting.
+    #[serde(default)]
+    pub last_tabs: Vec<SavedTab>,
 }
 
 /// Parallel keyword + exclusion (`-term`) search powered by Rayon.

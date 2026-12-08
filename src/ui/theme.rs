@@ -52,7 +52,6 @@ pub struct UiTokens {
 
     // File list & sidebar selection
     pub row_selected_bg: Color32,
-    pub row_selected_accent_bar: Option<Color32>,
     pub row_selected_fg: Color32,
     pub row_hover_bg: Color32,
 
@@ -127,7 +126,6 @@ impl UiTokens {
 
         // File list selection (.aw-table .is-sel)
         row_selected_bg: Color32::from_rgb(53, 40, 32), // #352820 --sfx-selected
-        row_selected_accent_bar: Some(Color32::from_rgb(255, 120, 73)), // inset 2px --sfx-accent
         row_selected_fg: Color32::from_rgb(242, 243, 245), // #f2f3f5 --sfx-text
         row_hover_bg: Color32::from_rgb(43, 46, 52),    // #2b2e34 --sfx-hover
 
@@ -197,7 +195,6 @@ impl UiTokens {
         focus_ring: Color32::from_rgb(51, 142, 255),
 
         row_selected_bg: Color32::from_rgb(6, 89, 195), // #0659c3
-        row_selected_accent_bar: None,
         row_selected_fg: Color32::WHITE,
         row_hover_bg: rgba(255, 255, 255, 20),
 

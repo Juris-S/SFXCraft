@@ -26,7 +26,10 @@ pub const TABS_MAX: usize = 12; // MaxTabs
 pub const TABS_STRIP_MAX_W: f32 = 700.0; // TABS_MAX_WIDTH
 pub const TABS_DROPDOWN_W: f32 = 180.0; // vertical tab list width
 pub const RADIUS: f32 = 4.0; // standard radius
-                             // Player pane geometry (mainUI.py:434-543, audioEditorView.py:3796-3893).
+pub const MODAL_W: f32 = 360.0; // modal content width
+pub const MODAL_BTN_W: f32 = 88.0; // modal action button min width
+pub const MODAL_BTN_H: f32 = 30.0; // modal action button height
+                                   // Player pane geometry (mainUI.py:434-543, audioEditorView.py:3796-3893).
 pub const PLAYER_COMPACT_H: f32 = 84.0;
 pub const PLAYER_NORMAL_H: f32 = 179.0;
 pub const PLAYER_NORMAL_MIN: f32 = 126.0; // drag below this snaps to compact
@@ -785,6 +788,35 @@ impl SFXCraftApp {
         tree
     }
 
+    /// Folder on disk behind a sidebar pack (or one of its subfolders).
+    fn sidebar_dir(&self, pack: &str, sub: Option<&str>) -> Option<PathBuf> {
+        match sub {
+            None => self
+                .local_folders
+                .iter()
+                .find(|f| f.file_name().and_then(|n| n.to_str()) == Some(pack))
+                .cloned(),
+            Some(sub) => self
+                .sounds
+                .iter()
+                .find(|s| s.pack_name == pack && s.subfolder == sub)
+                .and_then(|s| s.file_path.as_ref())
+                .and_then(|p| p.parent().map(|d| d.to_path_buf())),
+        }
+    }
+
+    fn delete_collection(&mut self, id: &str, now: f64) {
+        self.collections.retain(|c| c.id != id);
+        for tab in self.tabs.iter_mut() {
+            if tab.view == ViewKind::UserCollection(id.to_string()) {
+                tab.view = ViewKind::MyCollectionsGrid;
+                tab.title = "My Collections".to_string();
+            }
+        }
+        self.save_state();
+        self.set_toast("Collection deleted", now);
+    }
+
     pub fn tokens(&self) -> UiTokens {
         UiTokens::for_theme(self.settings.theme)
     }
@@ -796,6 +828,10 @@ impl SFXCraftApp {
         v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
         v.widgets.hovered.bg_fill = t.bg_menu_hover;
         v.widgets.active.bg_fill = t.bg_menu_hover;
+        // egui draws a 1px outline on inactive buttons; QMenu items have none.
+        v.widgets.inactive.bg_stroke = Stroke::NONE;
+        v.widgets.hovered.bg_stroke = Stroke::NONE;
+        v.widgets.active.bg_stroke = Stroke::NONE;
         v.widgets.inactive.rounding = Rounding::same(0.0);
         v.widgets.hovered.rounding = Rounding::same(0.0);
         v.widgets.active.rounding = Rounding::same(0.0);
@@ -1974,6 +2010,8 @@ impl SFXCraftApp {
 
     fn render_main_sidebar(&mut self, ui: &mut Ui, now: f64) {
         let t = self.tokens();
+        // Reserve the scrollbar gutter so it never covers the header "+" buttons.
+        ui.spacing_mut().scroll.floating = false;
         egui::ScrollArea::vertical().show(ui, |ui| {
             // Top Home link
             let is_home = matches!(self.current_tab().view, ViewKind::Home);
@@ -2015,6 +2053,10 @@ impl SFXCraftApp {
             let tree = self.pack_tree();
             let current_view = self.current_tab().view.clone();
             let mut remove_folder_idx: Option<usize> = None;
+            let mut rescan_requested = false;
+            let mut delete_collection: Option<String> = None;
+            let mut remove_history: Option<String> = None;
+            let mut clear_history = false;
             let row_step = 24.0 + ui.spacing().item_spacing.y;
             for (pack, subfolders) in tree {
                 let expanded = self.expanded_packs.contains(&pack);
@@ -2044,14 +2086,23 @@ impl SFXCraftApp {
                     let root_idx = self.local_folders.iter().position(|f| {
                         f.file_name().and_then(|n| n.to_str()) == Some(pack.as_str())
                     });
-                    if let Some(idx) = root_idx {
-                        resp.context_menu(|ui| {
+                    let pack_dir = self.sidebar_dir(&pack, None);
+                    resp.context_menu(|ui| {
+                        if let Some(dir) = &pack_dir {
+                            sidebar_path_menu(ui, dir);
+                            ui.separator();
+                        }
+                        if ui.button("Rescan library").clicked() {
+                            ui.close_menu();
+                            rescan_requested = true;
+                        }
+                        if let Some(idx) = root_idx {
                             if ui.button("Remove folder from library").clicked() {
                                 ui.close_menu();
                                 remove_folder_idx = Some(idx);
                             }
-                        });
-                    }
+                        }
+                    });
                 });
 
                 if open_t > 0.0 && !subfolders.is_empty() {
@@ -2079,7 +2130,9 @@ impl SFXCraftApp {
                             };
                         child.horizontal(|ui| {
                             ui.add_space(34.0);
-                            if sidebar_row(ui, &sub, selected, SidebarIcon::Folder, &t) {
+                            let resp =
+                                sidebar_row_resp(ui, &sub, selected, SidebarIcon::Folder, &t);
+                            if resp.clicked() {
                                 self.navigate_current_tab(
                                     ViewKind::Subfolder {
                                         pack: pack.clone(),
@@ -2087,6 +2140,9 @@ impl SFXCraftApp {
                                     },
                                     sub.clone(),
                                 );
+                            }
+                            if let Some(dir) = self.sidebar_dir(&pack, Some(&sub)) {
+                                resp.context_menu(|ui| sidebar_path_menu(ui, &dir));
                             }
                         });
                     }
@@ -2097,6 +2153,9 @@ impl SFXCraftApp {
 
             if let Some(idx) = remove_folder_idx {
                 self.remove_local_folder(idx, now);
+            }
+            if rescan_requested {
+                self.rescan_local_folders(now);
             }
 
             // COLLECTIONS header
@@ -2166,13 +2225,23 @@ impl SFXCraftApp {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
                     let dot = Color32::from_rgb(col.color[0], col.color[1], col.color[2]);
-                    if sidebar_row(ui, &col.name, selected, SidebarIcon::Dot(dot), &t) {
+                    let resp = sidebar_row_resp(ui, &col.name, selected, SidebarIcon::Dot(dot), &t);
+                    if resp.clicked() {
                         self.navigate_current_tab(
                             ViewKind::UserCollection(col.id.clone()),
                             col.name.clone(),
                         );
                     }
+                    resp.context_menu(|ui| {
+                        if ui.button("Delete collection").clicked() {
+                            ui.close_menu();
+                            delete_collection = Some(col.id.clone());
+                        }
+                    });
                 });
+            }
+            if let Some(id) = delete_collection {
+                self.delete_collection(&id, now);
             }
 
             ui.add_space(14.0);
@@ -2218,12 +2287,36 @@ impl SFXCraftApp {
                 for h in history {
                     child.horizontal(|ui| {
                         ui.add_space(18.0);
-                        if sidebar_row(ui, &format!("🔍 {}", h), false, SidebarIcon::None, &t) {
+                        let resp = sidebar_row_resp(
+                            ui,
+                            &format!("🔍 {}", h),
+                            false,
+                            SidebarIcon::None,
+                            &t,
+                        );
+                        if resp.clicked() {
                             self.current_tab_mut().search_query = h.clone();
                             self.navigate_current_tab(ViewKind::AllLocal, format!("Search: {}", h));
                         }
+                        resp.context_menu(|ui| {
+                            if ui.button("Remove from history").clicked() {
+                                ui.close_menu();
+                                remove_history = Some(h.clone());
+                            }
+                            if ui.button("Clear history").clicked() {
+                                ui.close_menu();
+                                clear_history = true;
+                            }
+                        });
                     });
                 }
+            }
+            if clear_history {
+                self.search_history.clear();
+                self.save_state();
+            } else if let Some(h) = remove_history {
+                self.search_history.retain(|x| x != &h);
+                self.save_state();
             }
         });
     }
@@ -2249,6 +2342,7 @@ impl SFXCraftApp {
             (SettingsSection::Appearance, "Appearance / Themes"),
             (SettingsSection::AudioDevice, "Audio Device"),
             (SettingsSection::Playback, "Playback"),
+            (SettingsSection::Operation, "Operation"),
             (SettingsSection::Waveform, "Waveform"),
             (SettingsSection::Plugins, "Plugins (CLAP / VST3 / AU)"),
             (SettingsSection::Export, "Export"),
@@ -2743,13 +2837,6 @@ impl SFXCraftApp {
                             let painter = ui.painter();
                             if selected {
                                 painter.rect_filled(rect, rounding, t.row_selected_bg);
-                                if let Some(bar_col) = t.row_selected_accent_bar {
-                                    let bar = Rect::from_min_max(
-                                        rect.min,
-                                        Pos2::new(rect.left() + 2.0, rect.max.y),
-                                    );
-                                    painter.rect_filled(bar, Rounding::ZERO, bar_col);
-                                }
                             } else if hovered {
                                 painter.rect_filled(rect, rounding, t.row_hover_bg);
                             }
@@ -3108,8 +3195,9 @@ impl SFXCraftApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                ui.set_width(MODAL_W);
                 ui.label("New name (extension is kept):");
-                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(320.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY));
                 if !r.has_focus() && !r.lost_focus() {
                     r.request_focus();
                 }
@@ -3120,20 +3208,13 @@ impl SFXCraftApp {
                     ui.label(RichText::new(e).color(t.text_alert));
                 }
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Rename").color(t.on_accent))
-                                .fill(t.accent),
-                        )
-                        .clicked()
-                    {
-                        apply = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        cancel = true;
-                    }
-                });
+                let (modal_ok, modal_cancel) = modal_actions(ui, &t, "Rename", "Cancel");
+                if modal_ok {
+                    apply = true;
+                }
+                if modal_cancel {
+                    cancel = true;
+                }
             });
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             cancel = true;
@@ -3775,26 +3856,6 @@ impl SFXCraftApp {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Restore tabs on startup", &t, |ui| {
-                            let mut next = self.settings.restore_tabs;
-                            egui::ComboBox::from_id_salt("restore_tabs_combo")
-                                .selected_text(next.label())
-                                .width(280.0)
-                                .show_ui(ui, |ui| {
-                                    ui.visuals_mut().selection.stroke =
-                                        Stroke::new(1.0_f32, t.accent);
-                                    for mode in RestoreTabsMode::ALL {
-                                        if ui.selectable_label(next == mode, mode.label()).clicked()
-                                        {
-                                            next = mode;
-                                        }
-                                    }
-                                });
-                            if next != self.settings.restore_tabs {
-                                self.settings.restore_tabs = next;
-                                self.save_state();
-                            }
-                        });
                         setting_row(ui, "Theme palette", &t, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -3874,6 +3935,31 @@ impl SFXCraftApp {
                                     resp.on_hover_text(seed);
                                 }
                             });
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if show_all || section == SettingsSection::Operation {
+                        settings_header(ui, "Operation", &t);
+                        setting_row(ui, "Restore tabs on login", &t, |ui| {
+                            let mut next = self.settings.restore_tabs;
+                            egui::ComboBox::from_id_salt("restore_tabs_combo")
+                                .selected_text(next.label())
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for mode in RestoreTabsMode::ALL {
+                                        if ui.selectable_label(next == mode, mode.label()).clicked()
+                                        {
+                                            next = mode;
+                                        }
+                                    }
+                                });
+                            if next != self.settings.restore_tabs {
+                                self.settings.restore_tabs = next;
+                                self.save_state();
+                            }
                         });
                         ui.add_space(18.0);
                     }
@@ -4210,8 +4296,12 @@ impl SFXCraftApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                ui.set_width(MODAL_W);
                 ui.label("Collection name:");
-                ui.text_edit_singleline(&mut self.new_collection_name);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_collection_name)
+                        .desired_width(f32::INFINITY),
+                );
                 ui.add_space(8.0);
                 ui.label("Color:");
                 ui.horizontal(|ui| {
@@ -4232,33 +4322,26 @@ impl SFXCraftApp {
                     }
                 });
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new("Create").color(t.on_accent))
-                                .fill(t.accent),
-                        )
-                        .clicked()
-                    {
-                        let name = self.new_collection_name.trim().to_string();
-                        if !name.is_empty() {
-                            let id = format!("col_{}", self.collections.len() + 1);
-                            self.collections.push(UserCollection {
-                                id,
-                                name: name.clone(),
-                                color: palette[self.new_collection_color_idx],
-                                sound_ids: Vec::new(),
-                            });
-                            self.new_collection_name.clear();
-                            self.show_new_collection_modal = false;
-                            self.save_state();
-                            self.set_toast(format!("Created collection '{}'", name), now);
-                        }
-                    }
-                    if ui.button("Cancel").clicked() {
+                let (modal_ok, modal_cancel) = modal_actions(ui, &t, "Create", "Cancel");
+                if modal_ok {
+                    let name = self.new_collection_name.trim().to_string();
+                    if !name.is_empty() {
+                        let id = format!("col_{}", self.collections.len() + 1);
+                        self.collections.push(UserCollection {
+                            id,
+                            name: name.clone(),
+                            color: palette[self.new_collection_color_idx],
+                            sound_ids: Vec::new(),
+                        });
+                        self.new_collection_name.clear();
                         self.show_new_collection_modal = false;
+                        self.save_state();
+                        self.set_toast(format!("Created collection '{}'", name), now);
                     }
-                });
+                }
+                if modal_cancel {
+                    self.show_new_collection_modal = false;
+                }
             });
     }
 }
@@ -4365,6 +4448,46 @@ fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Respo
     resp
 }
 
+/// Right-aligned modal action row: primary (accent) at the far right, secondary to its left.
+/// Returns `(primary_clicked, secondary_clicked)`.
+fn modal_actions(ui: &mut Ui, t: &UiTokens, primary: &str, secondary: &str) -> (bool, bool) {
+    let size = Vec2::new(MODAL_BTN_W, MODAL_BTN_H);
+    let mut out = (false, false);
+    // Bound the row's height: a bare right_to_left layout claims all remaining vertical space.
+    let row = Vec2::new(ui.available_width(), MODAL_BTN_H);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        let p = egui::Button::new(RichText::new(primary).size(FONT_BODY).color(t.on_accent))
+            .fill(t.accent)
+            .rounding(Rounding::same(RADIUS))
+            .min_size(size);
+        out.0 = ui.add(p).clicked();
+        let s = egui::Button::new(RichText::new(secondary).size(FONT_BODY))
+            .rounding(Rounding::same(RADIUS))
+            .min_size(size);
+        out.1 = ui.add(s).clicked();
+    });
+    out
+}
+
+/// Shared "Open in Explorer" / "Copy path" entries for folder rows.
+fn sidebar_path_menu(ui: &mut Ui, dir: &std::path::Path) {
+    if ui.button("Open in Explorer").clicked() {
+        ui.close_menu();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            #[cfg(windows)]
+            let opener = "explorer";
+            #[cfg(not(windows))]
+            let opener = "xdg-open";
+            let _ = std::process::Command::new(opener).arg(dir).spawn();
+        }
+    }
+    if ui.button("Copy path").clicked() {
+        ui.close_menu();
+        ui.ctx().copy_text(dir.display().to_string());
+    }
+}
+
 fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, icon: SidebarIcon, t: &UiTokens) -> bool {
     sidebar_row_resp(ui, label, selected, icon, t).clicked()
 }
@@ -4380,9 +4503,9 @@ fn sidebar_row_resp(
     let desired = Vec2::new(width, 24.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
     if selected {
-        ui.painter().rect_filled(rect, 4.0, t.bg_pill_active);
+        ui.painter().rect_filled(rect, RADIUS, t.bg_pill_active);
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 4.0, t.row_hover_bg);
+        ui.painter().rect_filled(rect, RADIUS, t.row_hover_bg);
     }
     let mut x = rect.left() + 8.0;
     match icon {

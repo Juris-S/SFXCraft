@@ -298,26 +298,19 @@ impl SFXCraftApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
+                    ui.set_width(MODAL_W);
                     ui.label(format!(
                         "Reopen the {} tabs from your last session?",
                         self.last_tabs.len()
                     ));
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("Restore").color(t.on_accent))
-                                    .fill(t.accent)
-                                    .rounding(Rounding::same(RADIUS)),
-                            )
-                            .clicked()
-                        {
-                            restore = true;
-                        }
-                        if ui.button("Start fresh").clicked() {
-                            skip = true;
-                        }
-                    });
+                    let (modal_ok, modal_cancel) = modal_actions(ui, &t, "Restore", "Start fresh");
+                    if modal_ok {
+                        restore = true;
+                    }
+                    if modal_cancel {
+                        skip = true;
+                    }
                 });
             if restore {
                 let tabs = self.last_tabs.clone();
@@ -337,8 +330,10 @@ impl SFXCraftApp {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
+                    ui.set_width(MODAL_W);
                     ui.label("Group name:");
-                    let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(280.0));
+                    let r =
+                        ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
                     if !r.has_focus() && !r.lost_focus() {
                         r.request_focus();
                     }
@@ -349,21 +344,13 @@ impl SFXCraftApp {
                         ui.label(RichText::new(e).color(t.text_alert));
                     }
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("Save").color(t.on_accent))
-                                    .fill(t.accent)
-                                    .rounding(Rounding::same(RADIUS)),
-                            )
-                            .clicked()
-                        {
-                            apply = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            cancel = true;
-                        }
-                    });
+                    let (modal_ok, modal_cancel) = modal_actions(ui, &t, "Save", "Cancel");
+                    if modal_ok {
+                        apply = true;
+                    }
+                    if modal_cancel {
+                        cancel = true;
+                    }
                 });
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 cancel = true;
@@ -404,6 +391,7 @@ impl SFXCraftApp {
                 .open(&mut open)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
+                    ui.set_width(MODAL_W);
                     if self.tab_groups.is_empty() {
                         ui.label(RichText::new("No saved tab groups yet").color(t.text_muted));
                     }

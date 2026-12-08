@@ -105,6 +105,10 @@ enum RowAction {
     Unavailable,
 }
 
+fn x_end_of(lefts: &[f32], widths: &[f32]) -> f32 {
+    lefts.last().zip(widths.last()).map_or(0.0, |(l, w)| l + w)
+}
+
 fn file_column_sort(col: FileColumn) -> Option<SortColumn> {
     match col {
         FileColumn::Name => Some(SortColumn::Name),
@@ -2357,13 +2361,38 @@ impl SFXCraftApp {
         let font_px = [12.0, 14.0, 16.0][fs];
         let row_h = if fs == 0 { 18.0 } else { 30.0 };
         let grid = self.settings.file_list_grid_lines;
-        let total_w = FL_ZONE_W + cols.iter().map(|c| c.default_width()).sum::<f32>();
+        // Default width never clips the header label plus its sort arrow.
+        let auto_w = |ui: &Ui, c: FileColumn| -> f32 {
+            let label = format!("{}  ▼", c.label().to_uppercase());
+            let tw = ui.fonts(|f| {
+                f.layout_no_wrap(label, FontId::proportional(FONT_SMALL), Color32::WHITE)
+                    .size()
+                    .x
+            });
+            c.default_width().max((tw + 20.0).ceil())
+        };
+        let widths: Vec<f32> = cols
+            .iter()
+            .map(|c| {
+                self.settings
+                    .columns
+                    .custom_width(*c)
+                    .unwrap_or_else(|| auto_w(ui, *c))
+            })
+            .collect();
+        let total_w = FL_ZONE_W + widths.iter().sum::<f32>();
         let avail_w = ui.available_width();
         let list_w = total_w.max(avail_w);
 
         let mut clicked_sound: Option<String> = None;
         let mut action: Option<(String, RowAction)> = None;
         let mut sort_click: Option<SortColumn> = None;
+        let mut resize_req: Option<(FileColumn, f32)> = None;
+        let mut move_req: Option<(FileColumn, usize)> = None;
+        let mut toggle_req: Option<(FileColumn, bool)> = None;
+        let mut reset_widths = false;
+        let mut reset_one: Option<FileColumn> = None;
+        let shown_now = self.settings.columns.clone();
         let sort_col = self.sort_col;
         let sort_asc = self.sort_asc;
 
@@ -2380,14 +2409,25 @@ impl SFXCraftApp {
                 ui.painter()
                     .rect_filled(hrect, Rounding::same(4.0), BG_CARD);
                 let mut x = hrect.left() + FL_ZONE_W;
-                for col in &cols {
-                    let cw = col.default_width();
+                let col_lefts: Vec<f32> = widths
+                    .iter()
+                    .scan(x, |acc, w| {
+                        let l = *acc;
+                        *acc += w;
+                        Some(l)
+                    })
+                    .collect();
+                for (ci, col) in cols.iter().enumerate() {
+                    let cw = widths[ci];
                     let r =
                         Rect::from_min_size(Pos2::new(x, hrect.top()), Vec2::new(cw, FL_HEADER_H));
                     x += cw;
                     let sort = file_column_sort(*col);
-                    let resp =
-                        ui.interact(r, ui.id().with(("fl_hdr", col.label())), Sense::click());
+                    let resp = ui.interact(
+                        r,
+                        ui.id().with(("fl_hdr", col.label())),
+                        Sense::click_and_drag(),
+                    );
                     let active = sort.is_some() && sort == Some(sort_col);
                     let colour = if active {
                         Color32::WHITE
@@ -2415,6 +2455,90 @@ impl SFXCraftApp {
                     if resp.clicked() {
                         sort_click = sort;
                     }
+                    // Thin divider, inset top and bottom, so sections read as separate.
+                    ui.painter().vline(
+                        r.right() - 0.5,
+                        (r.top() + 5.0)..=(r.bottom() - 5.0),
+                        Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    );
+
+                    // Drag the header body to reorder; a line marks the drop slot.
+                    if resp.dragged() || resp.drag_stopped() {
+                        if let Some(p) = ui.ctx().pointer_latest_pos() {
+                            let to = col_lefts
+                                .iter()
+                                .zip(&widths)
+                                .filter(|(l, w)| **l + **w * 0.5 < p.x)
+                                .count();
+                            if resp.drag_stopped() {
+                                // Removing the dragged column shifts later slots left by one.
+                                let dest = if to > ci { to - 1 } else { to };
+                                if dest != ci {
+                                    move_req = Some((*col, dest));
+                                }
+                            } else {
+                                let line_x = if to < cols.len() {
+                                    col_lefts[to]
+                                } else {
+                                    x_end_of(&col_lefts, &widths)
+                                };
+                                // Dim the dragged header and mark the slot with a line the
+                                // same inset as the dividers so it sits on top of one cleanly.
+                                ui.painter().rect_filled(
+                                    r,
+                                    Rounding::ZERO,
+                                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                                );
+                                ui.painter().vline(
+                                    line_x,
+                                    (hrect.top() + 5.0)..=(hrect.bottom() - 5.0),
+                                    Stroke::new(2.0_f32, FL_SELECTED_BG),
+                                );
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            }
+                        }
+                    }
+
+                    // Right-edge grip resizes the column.
+                    let grip = Rect::from_min_size(
+                        Pos2::new(r.right() - 4.0, r.top()),
+                        Vec2::new(8.0, FL_HEADER_H),
+                    );
+                    let grip_resp = ui.interact(
+                        grip,
+                        ui.id().with(("fl_grip", col.label())),
+                        Sense::drag(),
+                    );
+                    if grip_resp.hovered() || grip_resp.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+                        ui.painter().vline(
+                            r.right() - 0.5,
+                            (r.top() + 5.0)..=(r.bottom() - 5.0),
+                            Stroke::new(1.0_f32, TEXT_SECONDARY),
+                        );
+                    }
+                    if grip_resp.dragged() {
+                        resize_req = Some((*col, cw + grip_resp.drag_delta().x));
+                    }
+                    if grip_resp.double_clicked() {
+                        reset_one = Some(*col);
+                    }
+
+                    resp.context_menu(|ui| {
+                        Self::menu_item_visuals(ui);
+                        ui.set_min_width(200.0);
+                        for c in FileColumn::ALL {
+                            let mut on = shown_now.has(c);
+                            if ui.checkbox(&mut on, c.label()).changed() {
+                                toggle_req = Some((c, on));
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Reset column widths").clicked() {
+                            reset_widths = true;
+                            ui.close_menu();
+                        }
+                    });
                 }
                 ui.add_space(4.0);
 
@@ -2512,8 +2636,8 @@ impl SFXCraftApp {
                             }
 
                             let mut x = rect.left() + FL_ZONE_W;
-                            for col in &cols {
-                                let cw = col.default_width();
+                            for (ci, col) in cols.iter().enumerate() {
+                                let cw = widths[ci];
                                 let cell = Rect::from_min_size(
                                     Pos2::new(x, rect.top()),
                                     Vec2::new(cw, row_h),
@@ -2594,6 +2718,21 @@ impl SFXCraftApp {
 
         if let Some(col) = sort_click {
             self.toggle_sort(col);
+        }
+        if let Some((col, w)) = resize_req {
+            self.settings.columns.set_width(col, w);
+        }
+        if let Some((col, to)) = move_req {
+            self.settings.columns.move_to(col, to);
+        }
+        if let Some((col, on)) = toggle_req {
+            self.settings.columns.set(col, on);
+        }
+        if reset_widths {
+            self.settings.columns.reset_widths();
+        }
+        if let Some(col) = reset_one {
+            self.settings.columns.widths.retain(|(c, _)| *c != col);
         }
         if let Some((id, act)) = action {
             self.apply_row_action(&id, act, now);

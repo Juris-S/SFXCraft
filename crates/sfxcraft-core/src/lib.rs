@@ -560,6 +560,9 @@ pub struct PersistedState {
     pub collections: Vec<UserCollection>,
     pub local_folders: Vec<PathBuf>,
     pub search_history: Vec<String>,
+    /// Sounds the user removed from the library view (files stay on disk).
+    #[serde(default)]
+    pub removed_ids: HashSet<String>,
 }
 
 /// Parallel keyword + exclusion (`-term`) search powered by Rayon.
@@ -1267,5 +1270,34 @@ mod column_tests {
         let c: ColumnVisibility = serde_json::from_str(r#"{"shown":["Name","Duration"]}"#).unwrap();
         assert_eq!(c.shown.len(), 2);
         assert!(c.widths.is_empty());
+    }
+}
+
+/// Validate a new file stem typed in the rename dialog.
+pub fn validate_file_stem(stem: &str) -> Result<(), &'static str> {
+    let t = stem.trim();
+    if t.is_empty() {
+        return Err("Name cannot be empty");
+    }
+    if t.ends_with('.')
+        || t.chars()
+            .any(|c| "\\/:*?\"<>|".contains(c) || c.is_control())
+    {
+        return Err("Name contains characters a file name cannot have");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod stem_tests {
+    use super::*;
+
+    #[test]
+    fn stems() {
+        assert!(validate_file_stem("door slam 01").is_ok());
+        assert!(validate_file_stem("  ").is_err());
+        assert!(validate_file_stem("a/b").is_err());
+        assert!(validate_file_stem("a?b").is_err());
+        assert!(validate_file_stem("end.").is_err());
     }
 }

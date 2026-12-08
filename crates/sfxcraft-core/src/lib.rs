@@ -312,25 +312,73 @@ impl FileColumn {
     }
 }
 
-/// Which file list columns are shown, kept in model order.
+/// Which file list columns are shown, in display order, plus any user-resized widths.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColumnVisibility {
     pub shown: Vec<FileColumn>,
+    /// User-resized widths; columns not listed use `FileColumn::default_width`.
+    pub widths: Vec<(FileColumn, f32)>,
 }
 
 impl ColumnVisibility {
+    pub const MIN_WIDTH: f32 = 40.0;
+    pub const MAX_WIDTH: f32 = 800.0;
+
     pub fn has(&self, col: FileColumn) -> bool {
         self.shown.contains(&col)
     }
 
+    /// Show or hide a column. No-op when the state already matches, so it is safe to call every
+    /// frame. A newly shown column lands before the first shown column that follows it in model
+    /// order (end of the list if none), which keeps a user-reordered list intact.
     pub fn set(&mut self, col: FileColumn, on: bool) {
-        self.shown.retain(|c| *c != col);
-        if on {
-            self.shown.push(col);
-            self.shown
-                .sort_by_key(|c| FileColumn::ALL.iter().position(|a| a == c));
+        if self.has(col) == on {
+            return;
         }
+        if !on {
+            self.shown.retain(|c| *c != col);
+            return;
+        }
+        let pos = |c: &FileColumn| FileColumn::ALL.iter().position(|a| a == c);
+        let mine = pos(&col);
+        let at = self
+            .shown
+            .iter()
+            .position(|c| pos(c) > mine)
+            .unwrap_or(self.shown.len());
+        self.shown.insert(at, col);
+    }
+
+    /// The user-resized width, if any.
+    pub fn custom_width(&self, col: FileColumn) -> Option<f32> {
+        self.widths.iter().find(|(c, _)| *c == col).map(|(_, w)| *w)
+    }
+
+    pub fn width(&self, col: FileColumn) -> f32 {
+        self.custom_width(col)
+            .unwrap_or_else(|| col.default_width())
+    }
+
+    pub fn set_width(&mut self, col: FileColumn, w: f32) {
+        let w = w.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH);
+        match self.widths.iter_mut().find(|(c, _)| *c == col) {
+            Some(entry) => entry.1 = w,
+            None => self.widths.push((col, w)),
+        }
+    }
+
+    /// Move `col` so it ends up at index `to` of the shown list (clamped).
+    pub fn move_to(&mut self, col: FileColumn, to: usize) {
+        let Some(from) = self.shown.iter().position(|c| *c == col) else {
+            return;
+        };
+        let c = self.shown.remove(from);
+        self.shown.insert(to.min(self.shown.len()), c);
+    }
+
+    pub fn reset_widths(&mut self) {
+        self.widths.clear();
     }
 }
 
@@ -346,6 +394,7 @@ impl Default for ColumnVisibility {
                 FileColumn::Description,
                 FileColumn::Category,
             ],
+            widths: Vec::new(),
         }
     }
 }
@@ -1171,5 +1220,52 @@ mod search_scope_tests {
     fn comma_lists_trim_and_drop_empty() {
         assert_eq!(split_comma_list("Boom, Bang ,"), vec!["boom", "bang"]);
         assert!(split_comma_list(" ,, ").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::*;
+
+    #[test]
+    fn set_is_noop_when_unchanged_and_keeps_custom_order() {
+        let mut c = ColumnVisibility::default();
+        c.move_to(FileColumn::Category, 0);
+        let before = c.shown.clone();
+        for col in FileColumn::ALL {
+            let on = c.has(col);
+            c.set(col, on);
+        }
+        assert_eq!(c.shown, before);
+        assert_eq!(c.shown[0], FileColumn::Category);
+    }
+
+    #[test]
+    fn enabling_inserts_in_model_order_by_default() {
+        let mut c = ColumnVisibility::default();
+        c.set(FileColumn::Take, true);
+        let i = c.shown.iter().position(|x| *x == FileColumn::Take).unwrap();
+        assert_eq!(c.shown[i - 1], FileColumn::Description);
+        c.set(FileColumn::Take, false);
+        assert!(!c.has(FileColumn::Take));
+    }
+
+    #[test]
+    fn width_defaults_clamps_and_resets() {
+        let mut c = ColumnVisibility::default();
+        assert_eq!(c.width(FileColumn::Name), FileColumn::Name.default_width());
+        c.set_width(FileColumn::Name, 5.0);
+        assert_eq!(c.width(FileColumn::Name), ColumnVisibility::MIN_WIDTH);
+        c.set_width(FileColumn::Name, 300.0);
+        assert_eq!(c.width(FileColumn::Name), 300.0);
+        c.reset_widths();
+        assert_eq!(c.width(FileColumn::Name), FileColumn::Name.default_width());
+    }
+
+    #[test]
+    fn old_saves_without_widths_still_load() {
+        let c: ColumnVisibility = serde_json::from_str(r#"{"shown":["Name","Duration"]}"#).unwrap();
+        assert_eq!(c.shown.len(), 2);
+        assert!(c.widths.is_empty());
     }
 }

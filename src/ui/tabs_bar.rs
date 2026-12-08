@@ -60,21 +60,17 @@ fn ease_out_quad(t: f64) -> f64 {
     1.0 - (1.0 - t) * (1.0 - t)
 }
 
-fn icon_color() -> Color32 {
-    TEXT_PRIMARY
-}
-
-fn side_button_fill(resp: &Response) -> Color32 {
+fn side_button_fill(resp: &Response, t: &UiTokens) -> Color32 {
     if resp.hovered() && !resp.is_pointer_button_down_on() {
-        OVERLAY_12
+        t.tab_hover
     } else {
-        OVERLAY_08
+        t.tab_base
     }
 }
 
-fn paint_chevron(ui: &Ui, rect: Rect, kind: Chevron) {
+fn paint_chevron(ui: &Ui, rect: Rect, kind: Chevron, col: Color32) {
     let c = rect.center();
-    let stroke = Stroke::new(1.5_f32, icon_color());
+    let stroke = Stroke::new(1.5_f32, col);
     let (a, b, d) = match kind {
         Chevron::Left => (
             Pos2::new(c.x + 2.0, c.y - 4.0),
@@ -96,9 +92,9 @@ fn paint_chevron(ui: &Ui, rect: Rect, kind: Chevron) {
     ui.painter().line_segment([b, d], stroke);
 }
 
-fn paint_plus(ui: &Ui, rect: Rect) {
+fn paint_plus(ui: &Ui, rect: Rect, col: Color32) {
     let c = rect.center();
-    let stroke = Stroke::new(1.5_f32, icon_color());
+    let stroke = Stroke::new(1.5_f32, col);
     ui.painter().line_segment(
         [Pos2::new(c.x - 4.0, c.y), Pos2::new(c.x + 4.0, c.y)],
         stroke,
@@ -128,10 +124,10 @@ fn paint_cross(ui: &Ui, rect: Rect, col: Color32) {
     );
 }
 
-fn side_button(ui: &mut Ui, rect: Rect, id: Id, tip: &str) -> Response {
+fn side_button(ui: &mut Ui, rect: Rect, id: Id, tip: &str, t: &UiTokens) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     ui.painter()
-        .rect_filled(rect, Rounding::same(RADIUS), side_button_fill(&resp));
+        .rect_filled(rect, Rounding::same(RADIUS), side_button_fill(&resp, t));
     resp.on_hover_text(tip)
 }
 
@@ -235,6 +231,7 @@ impl SFXCraftApp {
     /// right-hand utility buttons first.
     #[allow(clippy::needless_range_loop)]
     pub fn render_tabs_strip(&mut self, ui: &mut Ui, max_w: f32, now: f64) {
+        let t = self.tokens();
         let n = self.tabs.len();
         let content_w = n as f32 * TAB_W + n.saturating_sub(1) as f32 * TAB_GAP;
         let add_w = TAB_ICON_BTN;
@@ -251,7 +248,7 @@ impl SFXCraftApp {
 
         let (strip, _) = ui.allocate_exact_size(Vec2::new(total_w, TAB_H), Sense::hover());
         ui.painter()
-            .rect_filled(strip, Rounding::same(RADIUS), BG_MAIN);
+            .rect_filled(strip, Rounding::same(RADIUS), t.bg_main);
 
         // Left to right: [scroll left] tabs [scroll right] [dropdown] [add].
         let mut x = strip.left();
@@ -272,10 +269,10 @@ impl SFXCraftApp {
 
         if overflow {
             let r = side(x, TAB_ICON_BTN);
-            if side_button(ui, r, Id::new("tabs_scroll_left"), "Scroll left").clicked() {
+            if side_button(ui, r, Id::new("tabs_scroll_left"), "Scroll left", &t).clicked() {
                 retarget = Some(to - (TAB_W + TAB_GAP));
             }
-            paint_chevron(ui, r, Chevron::Left);
+            paint_chevron(ui, r, Chevron::Left, t.text_primary);
             x += TAB_ICON_BTN + TAB_GAP;
         }
 
@@ -321,11 +318,11 @@ impl SFXCraftApp {
                 );
                 let is_active = i == active;
                 let fill = if is_active {
-                    OVERLAY_16
+                    t.tab_active
                 } else if resp.hovered() || resp.dragged() {
-                    OVERLAY_12
+                    t.tab_hover
                 } else {
-                    OVERLAY_08
+                    t.tab_base
                 };
                 ui.painter().rect_filled(rect, Rounding::same(RADIUS), fill);
 
@@ -346,9 +343,9 @@ impl SFXCraftApp {
                     TAB_PAD_X
                 };
                 let text_col = if is_active {
-                    Color32::WHITE
+                    t.text_bright
                 } else {
-                    TEXT_PRIMARY
+                    t.text_secondary
                 };
                 let mut job = egui::text::LayoutJob::simple_singleline(
                     self.tabs[i].title.clone(),
@@ -368,9 +365,9 @@ impl SFXCraftApp {
                 if show_close {
                     if close_hover {
                         ui.painter()
-                            .rect_filled(close_rect, Rounding::same(3.0), OVERLAY_12);
+                            .rect_filled(close_rect, Rounding::same(3.0), t.overlay_hover);
                     }
-                    paint_cross(ui, close_rect, icon_color());
+                    paint_cross(ui, close_rect, t.text_primary);
                 }
 
                 let resp = resp.on_hover_text(&self.tabs[i].title);
@@ -435,18 +432,18 @@ impl SFXCraftApp {
 
         if overflow {
             let r = side(x, TAB_ICON_BTN);
-            if side_button(ui, r, Id::new("tabs_scroll_right"), "Scroll right").clicked() {
+            if side_button(ui, r, Id::new("tabs_scroll_right"), "Scroll right", &t).clicked() {
                 retarget = Some(to + (TAB_W + TAB_GAP));
             }
-            paint_chevron(ui, r, Chevron::Right);
+            paint_chevron(ui, r, Chevron::Right, t.text_primary);
             x += TAB_ICON_BTN + TAB_GAP;
         }
 
         // Vertical dropdown listing every tab.
         let drop_rect = side(x, TAB_ICON_BTN);
         let drop_id = Id::new("tabs_dropdown_open");
-        let drop_resp = side_button(ui, drop_rect, Id::new("tabs_dropdown_btn"), "All tabs");
-        paint_chevron(ui, drop_rect, Chevron::Down);
+        let drop_resp = side_button(ui, drop_rect, Id::new("tabs_dropdown_btn"), "All tabs", &t);
+        paint_chevron(ui, drop_rect, Chevron::Down, t.text_primary);
         let mut open: bool = ui.data(|d| d.get_temp(drop_id)).unwrap_or(false);
         if drop_resp.clicked() {
             open = !open;
@@ -459,50 +456,53 @@ impl SFXCraftApp {
                     drop_rect.bottom() + TAB_GAP,
                 ))
                 .show(ui.ctx(), |ui| {
-                    Frame::none().fill(BG_VERTICAL_TAB).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for i in 0..self.tabs.len() {
-                            let (r, resp) = ui.allocate_exact_size(
-                                Vec2::new(TABS_DROPDOWN_W, TAB_H),
-                                Sense::click(),
-                            );
-                            let fill = if i == active {
-                                BG_PILL_ACTIVE
-                            } else if resp.hovered() {
-                                BG_VERTICAL_TAB_HOVER
-                            } else {
-                                BG_VERTICAL_TAB
-                            };
-                            ui.painter().rect_filled(r, 0.0, fill);
-                            let col = if i == active {
-                                Color32::WHITE
-                            } else {
-                                TEXT_PRIMARY
-                            };
-                            let mut job = egui::text::LayoutJob::simple_singleline(
-                                self.tabs[i].title.clone(),
-                                FontId::proportional(FONT_H2),
-                                col,
-                            );
-                            job.wrap.max_width = TABS_DROPDOWN_W - 2.0 * TAB_PAD_X;
-                            job.wrap.max_rows = 1;
-                            job.wrap.break_anywhere = true;
-                            job.wrap.overflow_character = Some('…');
-                            let galley = ui.fonts(|f| f.layout_job(job));
-                            ui.painter().galley(
-                                Pos2::new(
-                                    r.left() + TAB_PAD_X,
-                                    r.center().y - galley.size().y / 2.0,
-                                ),
-                                galley,
-                                col,
-                            );
-                            if resp.clicked() {
-                                select = Some(i);
-                                open = false;
+                    Frame::none()
+                        .fill(t.bg_raised)
+                        .stroke(Stroke::new(1.0_f32, t.border))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for i in 0..self.tabs.len() {
+                                let (r, resp) = ui.allocate_exact_size(
+                                    Vec2::new(TABS_DROPDOWN_W, TAB_H),
+                                    Sense::click(),
+                                );
+                                let fill = if i == active {
+                                    t.bg_pill_active
+                                } else if resp.hovered() {
+                                    t.bg_hover
+                                } else {
+                                    t.bg_raised
+                                };
+                                ui.painter().rect_filled(r, 0.0, fill);
+                                let col = if i == active {
+                                    t.text_bright
+                                } else {
+                                    t.text_primary
+                                };
+                                let mut job = egui::text::LayoutJob::simple_singleline(
+                                    self.tabs[i].title.clone(),
+                                    FontId::proportional(FONT_H2),
+                                    col,
+                                );
+                                job.wrap.max_width = TABS_DROPDOWN_W - 2.0 * TAB_PAD_X;
+                                job.wrap.max_rows = 1;
+                                job.wrap.break_anywhere = true;
+                                job.wrap.overflow_character = Some('…');
+                                let galley = ui.fonts(|f| f.layout_job(job));
+                                ui.painter().galley(
+                                    Pos2::new(
+                                        r.left() + TAB_PAD_X,
+                                        r.center().y - galley.size().y / 2.0,
+                                    ),
+                                    galley,
+                                    col,
+                                );
+                                if resp.clicked() {
+                                    select = Some(i);
+                                    open = false;
+                                }
                             }
-                        }
-                    });
+                        });
                 });
             if let Some(p) = ui
                 .input(|i| i.pointer.any_click().then(|| i.pointer.interact_pos()))
@@ -530,8 +530,9 @@ impl SFXCraftApp {
             } else {
                 "Open new tab"
             },
+            &t,
         );
-        paint_plus(ui, add_rect);
+        paint_plus(ui, add_rect, t.text_primary);
         if add_resp.clicked() && !self.tab_limit_reached() {
             self.insert_tab(n, ViewKind::Home, "Home".into(), String::new());
         }

@@ -102,6 +102,9 @@ enum RowAction {
     ToggleStar,
     Reveal,
     BrowseFolder,
+    Remove,
+    Rename,
+    Shuffle,
     Unavailable,
 }
 
@@ -131,6 +134,11 @@ pub struct SFXCraftApp {
     pub sounds: Vec<SoundItem>,
     pub settings: AppSettings,
     pub starred_ids: HashSet<String>,
+    pub removed_ids: HashSet<String>,
+    /// Rename dialog: (sound id, text being edited, error).
+    pub rename_dialog: Option<(String, String, Option<String>)>,
+    /// Shuffled result order: (seed, query it was made for).
+    pub shuffle_state: Option<(u64, String)>,
     pub collections: Vec<UserCollection>,
     pub curated: Vec<CuratedCollection>,
     pub local_folders: Vec<PathBuf>,
@@ -272,6 +280,9 @@ impl SFXCraftApp {
             sounds,
             settings: persisted.settings,
             starred_ids,
+            removed_ids: persisted.removed_ids,
+            rename_dialog: None,
+            shuffle_state: None,
             collections,
             curated: curated_collections(),
             local_folders: persisted.local_folders,
@@ -348,6 +359,7 @@ impl SFXCraftApp {
         let persisted = PersistedState {
             settings: self.settings.clone(),
             starred_ids: self.starred_ids.clone(),
+            removed_ids: self.removed_ids.clone(),
             collections: self.collections.clone(),
             local_folders: self.local_folders.clone(),
             search_history: self.search_history.clone(),
@@ -626,6 +638,9 @@ impl SFXCraftApp {
             .iter()
             .enumerate()
             .filter(|(_, s)| {
+                if self.removed_ids.contains(&s.id) {
+                    return false;
+                }
                 let view_ok = match &tab.view {
                     ViewKind::AllLocal => *self.enabled_packs.get(&s.pack_name).unwrap_or(&true),
                     ViewKind::Pack(p) => s.pack_name == *p,
@@ -704,6 +719,18 @@ impl SFXCraftApp {
                     ord.reverse()
                 }
             });
+        }
+
+        if let Some((seed, for_query)) = &self.shuffle_state {
+            if *for_query == q && self.sort_col == SortColumn::BestMatch {
+                use std::hash::{Hash, Hasher};
+                indices.sort_by_cached_key(|&i| {
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    seed.hash(&mut h);
+                    self.sounds[i].id.hash(&mut h);
+                    h.finish()
+                });
+            }
         }
 
         indices
@@ -816,7 +843,7 @@ impl SFXCraftApp {
 
         // Ctrl+F focuses the search bar (searchBarUI.py:147-154); the Tab variant
         // is a reference setting and is not built yet.
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::F)) {
+        if ctx.input(|i| i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(Key::F)) {
             ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
         }
 
@@ -830,7 +857,23 @@ impl SFXCraftApp {
             let mut action_loop = false;
             let mut action_rev = false;
             let mut midi_note: Option<u8> = None;
+            let mut row_action: Option<RowAction> = None;
             ctx.input(|i| {
+                let ctrl = i.modifiers.command;
+                let plain = !ctrl && !i.modifiers.alt;
+                if ctrl && i.modifiers.shift && i.key_pressed(Key::R) {
+                    row_action = Some(RowAction::Reveal);
+                } else if ctrl && i.modifiers.shift && i.key_pressed(Key::F) {
+                    row_action = Some(RowAction::BrowseFolder);
+                } else if ctrl && !i.modifiers.shift && i.key_pressed(Key::E) {
+                    row_action = Some(RowAction::Rename);
+                } else if ctrl && !i.modifiers.shift && i.key_pressed(Key::L) {
+                    row_action = Some(RowAction::Shuffle);
+                } else if plain && i.key_pressed(Key::Backspace) {
+                    row_action = Some(RowAction::Remove);
+                } else if plain && i.key_pressed(Key::F) {
+                    row_action = Some(RowAction::ToggleStar);
+                }
                 if i.key_pressed(Key::Space) {
                     action_play = true;
                 }
@@ -840,13 +883,13 @@ impl SFXCraftApp {
                 if i.key_pressed(Key::ArrowUp) {
                     action_step = -1;
                 }
-                if i.key_pressed(Key::S) {
+                if plain && i.key_pressed(Key::S) {
                     action_star = true;
                 }
-                if i.key_pressed(Key::L) {
+                if plain && i.key_pressed(Key::L) {
                     action_loop = true;
                 }
-                if i.key_pressed(Key::R) {
+                if plain && i.key_pressed(Key::R) {
                     action_rev = true;
                 }
                 if i.key_pressed(Key::Num1) {
@@ -863,6 +906,17 @@ impl SFXCraftApp {
             });
             if let Some(n) = midi_note {
                 self.trigger_midi_note(n, 110);
+            }
+            if let Some(act) = row_action {
+                // Shuffle works on the whole list; the rest need a selected row.
+                let target = if act == RowAction::Shuffle {
+                    Some(String::new())
+                } else {
+                    self.selected_sound_id.clone()
+                };
+                if let Some(id) = target {
+                    self.apply_row_action(&id, act, now);
+                }
             }
             if action_play {
                 self.toggle_play_pause();
@@ -983,6 +1037,7 @@ impl SFXCraftApp {
         }
 
         self.render_index_indicator(ctx);
+        self.render_rename_dialog(ctx, now);
 
         // Status Toast Overlay
         if let Some((msg, until)) = &self.status_toast {
@@ -996,7 +1051,12 @@ impl SFXCraftApp {
                             .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
                             .inner_margin(Margin::symmetric(12.0, 7.0))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(msg).color(Color32::WHITE).size(FONT_H2));
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(msg).color(Color32::WHITE).size(FONT_H2),
+                                    )
+                                    .extend(),
+                                );
                             });
                     });
             } else {
@@ -2697,7 +2757,12 @@ impl SFXCraftApp {
                                         Frame::menu(ui.style()).show(ui, |ui| {
                                             ui.set_min_width(220.0);
                                             chosen =
-                                                Self::row_menu(ui, starred, s.file_path.is_some());
+                                                Self::row_menu(
+                                                ui,
+                                                starred,
+                                                s.file_path.is_some(),
+                                                s.is_local_disk && s.file_path.is_some(),
+                                            );
                                         });
                                     });
                                 let outside_press = ctx.input(|i| i.pointer.any_pressed())
@@ -2744,7 +2809,7 @@ impl SFXCraftApp {
 
     /// Row context menu. The reference lists 22 actions; the ones that need cloud, upload,
     /// metadata editing or Strata features have no SFXCraft equivalent and stay disabled.
-    fn row_menu(ui: &mut Ui, starred: bool, has_file: bool) -> Option<RowAction> {
+    fn row_menu(ui: &mut Ui, starred: bool, has_file: bool, renamable: bool) -> Option<RowAction> {
         Self::menu_item_visuals(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_rgb(43, 43, 43);
@@ -2785,15 +2850,21 @@ impl SFXCraftApp {
             RowAction::BrowseFolder,
         );
         ui.separator();
+        item(ui, "Remove", "Backspace", true, RowAction::Remove);
+        item(ui, "Rename", "Ctrl+E", renamable, RowAction::Rename);
+        item(
+            ui,
+            "Shuffle search results",
+            "Ctrl+L",
+            true,
+            RowAction::Shuffle,
+        );
         for (label, shortcut) in [
             ("Delete", ""),
-            ("Remove", "Backspace"),
             ("Upload new version", "Ctrl+Shift+U"),
             ("Make files available in Soundly Free", ""),
             ("Download selected files", ""),
             ("Move", "Ctrl+Shift+M"),
-            ("Rename", "Ctrl+E"),
-            ("Shuffle search results", "Ctrl+L"),
             ("Open metadata panel", "Ctrl+E"),
             ("Edit metadata on selected files", ""),
             ("Open associated Strata project in REAPER", ""),
@@ -2848,11 +2919,169 @@ impl SFXCraftApp {
                     self.set_toast("Sound not found", now);
                 }
             }
+            RowAction::Remove => self.remove_sound(sound_id, now),
+            RowAction::Rename => {
+                if let Some(s) = self.sounds.iter().find(|s| s.id == sound_id) {
+                    if s.is_local_disk && s.file_path.is_some() {
+                        self.rename_dialog = Some((s.id.clone(), s.name.clone(), None));
+                    } else {
+                        self.set_toast("Only files on disk can be renamed", now);
+                    }
+                }
+            }
+            RowAction::Shuffle => {
+                let seed = (now * 1_000_000.0) as u64 | 1;
+                let q = self.current_tab().search_query.trim().to_ascii_lowercase();
+                self.sort_col = SortColumn::BestMatch;
+                self.shuffle_state = Some((seed, q));
+                self.set_toast("Results shuffled", now);
+            }
             RowAction::Unavailable => {}
         }
     }
 
+    /// Hide a sound from the library (the file stays on disk) and move the selection to a
+    /// neighbouring row.
+    fn remove_sound(&mut self, sound_id: &str, now: f64) {
+        let filtered = self.filtered_sounds();
+        let pos = filtered.iter().position(|&i| self.sounds[i].id == sound_id);
+        let next = pos.and_then(|p| {
+            filtered
+                .get(p + 1)
+                .or_else(|| p.checked_sub(1).and_then(|q| filtered.get(q)))
+                .map(|&i| self.sounds[i].id.clone())
+        });
+        self.removed_ids.insert(sound_id.to_string());
+        if self.selected_sound_id.as_deref() == Some(sound_id) {
+            self.audio.stop();
+            match next {
+                Some(id) => self.select_sound(&id, false),
+                None => {
+                    self.selected_sound_id = None;
+                    self.active_decoded = None;
+                    self.active_waveform = None;
+                }
+            }
+        }
+        self.save_state();
+        self.set_toast(
+            "Removed from library (Settings > Local Database to restore)",
+            now,
+        );
+    }
+
+    fn render_rename_dialog(&mut self, ctx: &egui::Context, now: f64) {
+        let Some((id, mut text, mut err)) = self.rename_dialog.clone() else {
+            return;
+        };
+        let mut apply = false;
+        let mut cancel = false;
+        egui::Window::new("Rename file")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label("New name (extension is kept):");
+                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(320.0));
+                if !r.has_focus() && !r.lost_focus() {
+                    r.request_focus();
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    apply = true;
+                }
+                if let Some(e) = &err {
+                    ui.label(RichText::new(e).color(TEXT_ALERT));
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Rename").color(Color32::WHITE))
+                                .fill(ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        apply = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            cancel = true;
+        }
+        if cancel {
+            self.rename_dialog = None;
+        } else if apply {
+            match self.rename_sound(&id, text.trim(), now) {
+                Ok(()) => self.rename_dialog = None,
+                Err(e) => {
+                    err = Some(e);
+                    self.rename_dialog = Some((id, text, err));
+                }
+            }
+        } else {
+            self.rename_dialog = Some((id, text, err));
+        }
+    }
+
+    /// Rename the file on disk and carry the sound's identity (stars, collections, selection)
+    /// over to the new path.
+    fn rename_sound(&mut self, sound_id: &str, new_stem: &str, now: f64) -> Result<(), String> {
+        validate_file_stem(new_stem).map_err(|e| e.to_string())?;
+        let idx = self
+            .sounds
+            .iter()
+            .position(|s| s.id == sound_id)
+            .ok_or("Sound no longer exists")?;
+        let old_path = self.sounds[idx]
+            .file_path
+            .clone()
+            .ok_or("This sound has no file on disk")?;
+        if self.sounds[idx].name == new_stem {
+            return Ok(());
+        }
+        let ext = old_path
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let new_path = old_path.with_file_name(format!("{new_stem}{ext}"));
+        if new_path.exists() {
+            return Err("A file with that name already exists".into());
+        }
+        std::fs::rename(&old_path, &new_path).map_err(|e| format!("Rename failed: {e}"))?;
+        let new_id = format!("file:{}", new_path.display());
+        {
+            let s = &mut self.sounds[idx];
+            s.name = new_stem.to_string();
+            s.file_path = Some(new_path);
+            s.id = new_id.clone();
+        }
+        if self.starred_ids.remove(sound_id) {
+            self.starred_ids.insert(new_id.clone());
+        }
+        if self.removed_ids.remove(sound_id) {
+            self.removed_ids.insert(new_id.clone());
+        }
+        for c in &mut self.collections {
+            for id in &mut c.sound_ids {
+                if id == sound_id {
+                    *id = new_id.clone();
+                }
+            }
+        }
+        if self.selected_sound_id.as_deref() == Some(sound_id) {
+            self.selected_sound_id = Some(new_id);
+        }
+        self.index_wanted = true;
+        self.save_state();
+        self.set_toast(format!("Renamed to {new_stem}{ext}"), now);
+        Ok(())
+    }
+
     fn toggle_sort(&mut self, col: SortColumn) {
+        self.shuffle_state = None;
         if self.sort_col == col {
             self.sort_asc = !self.sort_asc;
         } else {
@@ -3601,6 +3830,17 @@ impl SFXCraftApp {
                             ))
                             .color(TEXT_SECONDARY),
                         );
+                        if !self.removed_ids.is_empty()
+                            && ui
+                                .button(format!(
+                                    "Restore {} removed sound(s)",
+                                    self.removed_ids.len()
+                                ))
+                                .clicked()
+                        {
+                            self.removed_ids.clear();
+                            self.save_state();
+                        }
                         ui.add_space(8.0);
                         if ui
                             .add(

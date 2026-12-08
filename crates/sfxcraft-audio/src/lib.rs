@@ -1,7 +1,21 @@
 use serde::{Deserialize, Serialize};
 use sfxcraft_core::{ChannelMode, SoundItem};
 use sfxcraft_dsp::{synthesize_sound, DecodedAudio};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+/// One indexed audio file: the probed [`SoundItem`] plus the stat data used to
+/// detect changes on the next scan.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CachedEntry {
+    pub path: PathBuf,
+    pub mtime_ns: u128,
+    pub len: u64,
+    pub item: SoundItem,
+}
+
+/// Previous scan results keyed by file path.
+pub type ScanCache = HashMap<PathBuf, CachedEntry>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AudioDeviceInfo {
@@ -484,6 +498,13 @@ mod native_engine {
     }
 
     pub fn scan_local_folder(root: &Path) -> Vec<SoundItem> {
+        scan_local_folder_cached(root, &ScanCache::new()).0
+    }
+
+    /// Incremental scan: files whose mtime and size match `prev` reuse their cached
+    /// item; only new or changed files have their headers probed. The returned cache
+    /// holds exactly the files found on disk, so deleted files drop out.
+    pub fn scan_local_folder_cached(root: &Path, prev: &ScanCache) -> (Vec<SoundItem>, ScanCache) {
         let pack_name = root
             .file_name()
             .and_then(|s| s.to_str())
@@ -509,59 +530,92 @@ mod native_engine {
             })
             .collect();
 
-        paths
+        let entries: Vec<CachedEntry> = paths
             .par_iter()
             .map(|path| {
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("wav")
-                    .to_ascii_lowercase();
-                let stem = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Audio")
-                    .to_string();
-                let rel_parent = path
-                    .parent()
-                    .and_then(|p| p.strip_prefix(root).ok())
-                    .and_then(|p| p.to_str())
-                    .unwrap_or("")
-                    .replace('\\', "/");
-                let subfolder = if rel_parent.is_empty() {
-                    "Root".to_string()
-                } else {
-                    rel_parent
-                };
-                let category = path
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("Local")
-                    .to_string();
-
-                let (dur, sr, bd, ch) = probe_audio_file(path, &ext).unwrap_or((2.0, 44100, 16, 2));
-
-                SoundItem {
-                    id: format!("file:{}", path.display()),
-                    name: stem,
-                    file_path: Some(path.clone()),
-                    synth_kind: None,
-                    duration_secs: dur,
-                    sample_rate: sr,
-                    bit_depth: bd,
-                    channels: ch,
-                    pack_name: pack_name.clone(),
-                    subfolder: subfolder.clone(),
-                    library_path: format!("{}/{}", pack_name, subfolder),
-                    description: String::new(),
-                    category,
-                    ucs_code: "LOCAL".to_string(),
-                    file_format: ext,
-                    is_local_disk: true,
+                let (mtime_ns, len) = file_stamp(path);
+                if let Some(hit) = prev.get(path) {
+                    if hit.mtime_ns == mtime_ns && hit.len == len {
+                        return hit.clone();
+                    }
+                }
+                CachedEntry {
+                    path: path.clone(),
+                    mtime_ns,
+                    len,
+                    item: probe_sound_item(root, &pack_name, path),
                 }
             })
-            .collect()
+            .collect();
+
+        let items = entries.iter().map(|e| e.item.clone()).collect();
+        let cache = entries.into_iter().map(|e| (e.path.clone(), e)).collect();
+        (items, cache)
+    }
+
+    fn file_stamp(path: &Path) -> (u128, u64) {
+        std::fs::metadata(path)
+            .map(|m| {
+                let mtime = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                (mtime, m.len())
+            })
+            .unwrap_or((0, 0))
+    }
+
+    fn probe_sound_item(root: &Path, pack_name: &str, path: &Path) -> SoundItem {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("wav")
+            .to_ascii_lowercase();
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Audio")
+            .to_string();
+        let rel_parent = path
+            .parent()
+            .and_then(|p| p.strip_prefix(root).ok())
+            .and_then(|p| p.to_str())
+            .unwrap_or("")
+            .replace('\\', "/");
+        let subfolder = if rel_parent.is_empty() {
+            "Root".to_string()
+        } else {
+            rel_parent
+        };
+        let category = path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .unwrap_or("Local")
+            .to_string();
+
+        let (dur, sr, bd, ch) = probe_audio_file(path, &ext).unwrap_or((2.0, 44100, 16, 2));
+
+        SoundItem {
+            id: format!("file:{}", path.display()),
+            name: stem,
+            file_path: Some(path.to_path_buf()),
+            synth_kind: None,
+            duration_secs: dur,
+            sample_rate: sr,
+            bit_depth: bd,
+            channels: ch,
+            pack_name: pack_name.to_string(),
+            subfolder: subfolder.clone(),
+            library_path: format!("{}/{}", pack_name, subfolder),
+            description: String::new(),
+            category,
+            ucs_code: "LOCAL".to_string(),
+            file_format: ext,
+            is_local_disk: true,
+        }
     }
 }
 
@@ -628,6 +682,13 @@ mod wasm_engine {
 
     pub fn scan_local_folder(_root: &Path) -> Vec<SoundItem> {
         Vec::new()
+    }
+
+    pub fn scan_local_folder_cached(
+        _root: &Path,
+        _prev: &ScanCache,
+    ) -> (Vec<SoundItem>, ScanCache) {
+        (Vec::new(), ScanCache::new())
     }
 }
 

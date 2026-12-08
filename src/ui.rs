@@ -2,14 +2,13 @@ use egui::{
     Align, Color32, FontId, Frame, Id, Key, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense,
     Shadow, Shape, Stroke, Ui, Vec2,
 };
-use sfxcraft_audio::{
-    decode_sound_item, platform_audio_backend_name, scan_local_folder, AudioEngine,
-};
+use sfxcraft_audio::{decode_sound_item, platform_audio_backend_name, AudioEngine, ScanCache};
 use sfxcraft_core::*;
 use sfxcraft_dsp::{export_wav, DecodedAudio, MidiNoteEvent, WaveformData};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+mod indexer;
 mod tabs_bar;
 
 // Palette and metrics from the reference app's global stylesheet (styleSheetHardcodedModern,
@@ -169,6 +168,12 @@ pub struct SFXCraftApp {
     pub channel_mode: ChannelMode,
     pub audio: AudioEngine,
 
+    // Background library indexing (see indexer.rs)
+    index_cache: ScanCache,
+    index_rx: Option<std::sync::mpsc::Receiver<indexer::IndexResult>>,
+    index_wanted: bool,
+    index_announce: bool,
+
     // Screenshot automation mode
     pub screenshot_path: Option<PathBuf>,
     /// `--view player*` screenshot scenes: select a sound, optionally compact or menu open.
@@ -189,17 +194,20 @@ impl SFXCraftApp {
             PersistedState::default()
         };
 
-        // Demo sounds are the empty state; real folders replace them entirely.
-        let mut sounds = if persisted.local_folders.is_empty() {
-            build_demo_library()
+        // Demo sounds are the empty state; real folders replace them entirely. Folder
+        // sounds start from the on-disk index (no disk walk here) and are refreshed by a
+        // background scan (`poll_index`).
+        let has_folders = !persisted.local_folders.is_empty();
+        let index_cache = if has_folders && screenshot_path.is_none() {
+            indexer::load_index()
         } else {
-            Vec::new()
+            ScanCache::new()
         };
-        for folder in &persisted.local_folders {
-            if folder.exists() {
-                sounds.extend(scan_local_folder(folder));
-            }
-        }
+        let sounds = if has_folders {
+            indexer::cached_sounds(&index_cache, &persisted.local_folders)
+        } else {
+            build_demo_library()
+        };
 
         let mut enabled_packs = HashMap::new();
         let mut expanded_packs = HashSet::new();
@@ -304,6 +312,10 @@ impl SFXCraftApp {
             reverse_playback: false,
             channel_mode: ChannelMode::Stereo,
             audio: AudioEngine::new(),
+            index_cache,
+            index_rx: None,
+            index_wanted: has_folders,
+            index_announce: false,
             shot_scene: initial_view.clone().filter(|v| v.starts_with("player")),
             screenshot_path,
             frame_count: 0,
@@ -468,22 +480,18 @@ impl SFXCraftApp {
 
     /// Rebuild the library from the configured folders (also the tab Reload action).
     pub fn rescan_local_folders(&mut self, now: f64) {
-        self.sounds = if self.local_folders.is_empty() {
-            build_demo_library()
-        } else {
-            Vec::new()
-        };
-        for f in &self.local_folders {
-            if f.exists() {
-                self.sounds.extend(scan_local_folder(f));
+        if self.local_folders.is_empty() {
+            self.sounds = build_demo_library();
+            for s in &self.sounds {
+                self.enabled_packs
+                    .entry(s.pack_name.clone())
+                    .or_insert(true);
             }
+            self.set_toast(format!("Library synced: {} sounds", self.sounds.len()), now);
+        } else {
+            // Scan runs in the background; the toast fires when it lands.
+            self.request_index(true);
         }
-        for s in &self.sounds {
-            self.enabled_packs
-                .entry(s.pack_name.clone())
-                .or_insert(true);
-        }
-        self.set_toast(format!("Library synced: {} sounds", self.sounds.len()), now);
     }
 
     pub fn add_local_folder_dialog(&mut self, now: f64) {
@@ -493,24 +501,17 @@ impl SFXCraftApp {
             .pick_folder()
         {
             if !self.local_folders.contains(&folder) {
-                let scanned = scan_local_folder(&folder);
-                let count = scanned.len();
-                for s in &scanned {
-                    self.enabled_packs
-                        .entry(s.pack_name.clone())
-                        .or_insert(true);
-                }
                 if let Some(pack_name) = folder.file_name().and_then(|s| s.to_str()) {
                     self.expanded_packs.insert(pack_name.to_string());
                 }
-                self.sounds.extend(scanned);
                 self.local_folders.push(folder);
                 // First real folder: drop the demo pack from the live list.
                 if self.local_folders.len() == 1 {
                     self.sounds.retain(|s| s.is_local_disk);
                 }
                 self.save_state();
-                self.set_toast(format!("Added folder with {} audio files", count), now);
+                self.request_index(true);
+                self.set_toast("Folder added, indexing in the background", now);
             } else {
                 self.set_toast("That folder is already in your library", now);
             }
@@ -798,6 +799,7 @@ impl SFXCraftApp {
 
     pub fn ui_frame(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
+        self.poll_index(ctx, now);
 
         // Audio playback tick + autoplay next
         let finished = self.audio.tick();
@@ -975,6 +977,8 @@ impl SFXCraftApp {
         if self.show_new_collection_modal {
             self.render_new_collection_modal(ctx, now);
         }
+
+        self.render_index_indicator(ctx);
 
         // Status Toast Overlay
         if let Some((msg, until)) = &self.status_toast {

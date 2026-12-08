@@ -19,6 +19,9 @@ enum TabAction {
     Reload,
     Close(usize),
     CloseAll,
+    OpenGroup(usize),
+    SaveGroup,
+    ManageGroups,
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +227,215 @@ impl SFXCraftApp {
                 self.navigate_current_tab(ViewKind::Home, "Home");
                 self.current_tab_mut().search_query.clear();
             }
+            TabAction::OpenGroup(g) => self.open_tab_group(g, now),
+            TabAction::SaveGroup => {
+                let n = self.tab_groups.len() + 1;
+                self.save_group_dialog = Some((format!("Tab group {n}"), None));
+            }
+            TabAction::ManageGroups => self.manage_groups_open = true,
+        }
+    }
+
+    pub fn saved_tabs(&self) -> Vec<SavedTab> {
+        self.tabs
+            .iter()
+            .map(|t| SavedTab {
+                title: t.title.clone(),
+                view: t.view.clone(),
+                search_query: t.search_query.clone(),
+            })
+            .collect()
+    }
+
+    /// Replace every open tab with `tabs` (capped at the tab limit).
+    pub fn replace_tabs(&mut self, tabs: &[SavedTab]) {
+        if tabs.is_empty() {
+            return;
+        }
+        self.tabs = tabs
+            .iter()
+            .take(TABS_MAX)
+            .map(|t| {
+                let id = self.next_tab_id;
+                self.next_tab_id += 1;
+                BrowserTab {
+                    id,
+                    title: t.title.clone(),
+                    view: t.view.clone(),
+                    search_query: t.search_query.clone(),
+                }
+            })
+            .collect();
+        self.active_tab = 0;
+    }
+
+    fn open_tab_group(&mut self, idx: usize, now: f64) {
+        if let Some(group) = self.tab_groups.get(idx).cloned() {
+            self.replace_tabs(&group.tabs);
+            self.set_toast(format!("Opened tab group {}", group.name), now);
+        }
+    }
+
+    /// Per-frame: keep the last-session tab list current so it survives a restart.
+    pub fn track_open_tabs(&mut self) {
+        if self.restore_prompt || self.screenshot_path.is_some() {
+            return;
+        }
+        let now_tabs = self.saved_tabs();
+        if now_tabs != self.last_tabs {
+            self.last_tabs = now_tabs;
+            self.save_state();
+        }
+    }
+
+    pub fn render_tab_group_dialogs(&mut self, ctx: &egui::Context, now: f64) {
+        let t = self.tokens();
+        // Restore-on-startup prompt ("Ask every time").
+        if self.restore_prompt {
+            let (mut restore, mut skip) = (false, false);
+            egui::Window::new("Restore tabs")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Reopen the {} tabs from your last session?",
+                        self.last_tabs.len()
+                    ));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Restore").color(t.on_accent))
+                                    .fill(t.accent)
+                                    .rounding(Rounding::same(RADIUS)),
+                            )
+                            .clicked()
+                        {
+                            restore = true;
+                        }
+                        if ui.button("Start fresh").clicked() {
+                            skip = true;
+                        }
+                    });
+                });
+            if restore {
+                let tabs = self.last_tabs.clone();
+                self.replace_tabs(&tabs);
+                self.restore_prompt = false;
+            } else if skip {
+                self.restore_prompt = false;
+            }
+        }
+
+        // Save tab group.
+        if let Some((mut name, err)) = self.save_group_dialog.clone() {
+            let (mut apply, mut cancel) = (false, false);
+            let mut err = err;
+            egui::Window::new("Save tab group")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label("Group name:");
+                    let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(280.0));
+                    if !r.has_focus() && !r.lost_focus() {
+                        r.request_focus();
+                    }
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        apply = true;
+                    }
+                    if let Some(e) = &err {
+                        ui.label(RichText::new(e).color(t.text_alert));
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new("Save").color(t.on_accent))
+                                    .fill(t.accent)
+                                    .rounding(Rounding::same(RADIUS)),
+                            )
+                            .clicked()
+                        {
+                            apply = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                cancel = true;
+            }
+            if cancel {
+                self.save_group_dialog = None;
+            } else if apply {
+                let trimmed = name.trim().to_string();
+                if trimmed.is_empty() {
+                    err = Some("Enter a name".to_string());
+                    self.save_group_dialog = Some((name, err));
+                } else if self.tab_groups.iter().any(|g| g.name == trimmed) {
+                    err = Some("A group with that name already exists".to_string());
+                    self.save_group_dialog = Some((name, err));
+                } else {
+                    let tabs = self.saved_tabs();
+                    self.tab_groups.push(TabGroup {
+                        name: trimmed.clone(),
+                        tabs,
+                    });
+                    self.save_group_dialog = None;
+                    self.save_state();
+                    self.set_toast(format!("Saved tab group {trimmed}"), now);
+                }
+            } else {
+                self.save_group_dialog = Some((name, err));
+            }
+        }
+
+        // Manage tab groups.
+        if self.manage_groups_open {
+            let mut open = true;
+            let mut delete: Option<usize> = None;
+            let mut open_idx: Option<usize> = None;
+            egui::Window::new("Manage tab groups")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    if self.tab_groups.is_empty() {
+                        ui.label(RichText::new("No saved tab groups yet").color(t.text_muted));
+                    }
+                    egui::Grid::new("tab_groups_grid")
+                        .num_columns(3)
+                        .spacing([24.0, 6.0])
+                        .show(ui, |ui| {
+                            for (i, g) in self.tab_groups.iter().enumerate() {
+                                ui.label(
+                                    RichText::new(format!("{} ({} tabs)", g.name, g.tabs.len()))
+                                        .color(t.text_primary),
+                                );
+                                if ui.small_button("Open").clicked() {
+                                    open_idx = Some(i);
+                                }
+                                if ui.small_button("Delete").clicked() {
+                                    delete = Some(i);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+            if let Some(i) = open_idx {
+                self.open_tab_group(i, now);
+            }
+            if let Some(i) = delete {
+                self.tab_groups.remove(i);
+                self.save_state();
+            }
+            if !open {
+                self.manage_groups_open = false;
+            }
         }
     }
 
@@ -391,6 +603,11 @@ impl SFXCraftApp {
                     }
                 }
                 let full = n >= TABS_MAX;
+                let only_home = n == 1
+                    && self.tabs[0].view == ViewKind::Home
+                    && self.tabs[0].search_query.is_empty();
+                let group_names: Vec<String> =
+                    self.tab_groups.iter().map(|g| g.name.clone()).collect();
                 resp.context_menu(|ui| {
                     if ui
                         .add_enabled(!full, egui::Button::new("Add tab right"))
@@ -421,7 +638,30 @@ impl SFXCraftApp {
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Close all sounds tabs").clicked() {
+                    ui.menu_button("Tab groups", |ui| {
+                        if group_names.is_empty() {
+                            ui.add_enabled(false, egui::Button::new("No saved groups"));
+                        }
+                        for (gi, name) in group_names.iter().enumerate() {
+                            if ui.button(name).clicked() {
+                                action = Some(TabAction::OpenGroup(gi));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    if ui.button("Save tab group...").clicked() {
+                        action = Some(TabAction::SaveGroup);
+                        ui.close_menu();
+                    }
+                    if ui.button("Manage tab groups...").clicked() {
+                        action = Some(TabAction::ManageGroups);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!only_home, egui::Button::new("Close all tabs"))
+                        .clicked()
+                    {
                         action = Some(TabAction::CloseAll);
                         ui.close_menu();
                     }

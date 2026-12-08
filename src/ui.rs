@@ -101,6 +101,11 @@ pub struct SFXCraftApp {
     pub removed_ids: HashSet<String>,
     /// Rename dialog: (sound id, text being edited, error).
     pub rename_dialog: Option<(String, String, Option<String>)>,
+    pub tab_groups: Vec<TabGroup>,
+    pub last_tabs: Vec<SavedTab>,
+    pub restore_prompt: bool,
+    pub save_group_dialog: Option<(String, Option<String>)>,
+    pub manage_groups_open: bool,
     /// Shuffled result order: (seed, query it was made for).
     pub shuffle_state: Option<(u64, String)>,
     pub collections: Vec<UserCollection>,
@@ -252,6 +257,11 @@ impl SFXCraftApp {
             starred_ids,
             removed_ids: persisted.removed_ids,
             rename_dialog: None,
+            tab_groups: persisted.tab_groups,
+            last_tabs: persisted.last_tabs,
+            restore_prompt: false,
+            save_group_dialog: None,
+            manage_groups_open: false,
             shuffle_state: None,
             collections,
             curated: curated_collections(),
@@ -316,6 +326,21 @@ impl SFXCraftApp {
             app.select_sound(&first_id, false);
         }
 
+        // Reopen last session's tabs per the Settings choice (never in screenshot mode).
+        if app.screenshot_path.is_none()
+            && !app.last_tabs.is_empty()
+            && app.last_tabs != app.saved_tabs()
+        {
+            match app.settings.restore_tabs {
+                RestoreTabsMode::Always => {
+                    let tabs = app.last_tabs.clone();
+                    app.replace_tabs(&tabs);
+                }
+                RestoreTabsMode::Ask => app.restore_prompt = true,
+                RestoreTabsMode::Never => {}
+            }
+        }
+
         app
     }
 
@@ -337,6 +362,8 @@ impl SFXCraftApp {
             collections: self.collections.clone(),
             local_folders: self.local_folders.clone(),
             search_history: self.search_history.clone(),
+            tab_groups: self.tab_groups.clone(),
+            last_tabs: self.last_tabs.clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&persisted) {
             let _ = std::fs::write(Self::state_file_path(), json);
@@ -818,6 +845,7 @@ impl SFXCraftApp {
         let t = self.tokens();
         let now = ctx.input(|i| i.time);
         self.poll_index(ctx, now);
+        self.track_open_tabs();
 
         // Audio playback tick + autoplay next
         let finished = self.audio.tick();
@@ -1025,6 +1053,7 @@ impl SFXCraftApp {
 
         self.render_index_indicator(ctx);
         self.render_rename_dialog(ctx, now);
+        self.render_tab_group_dialogs(ctx, now);
 
         // Status Toast Overlay
         if let Some((msg, until)) = &self.status_toast {
@@ -3743,6 +3772,26 @@ impl SFXCraftApp {
                                 self.settings.theme = next_theme;
                                 apply_theme_visuals(ui.ctx(), next_theme);
                                 self.applied_theme = Some(next_theme);
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Restore tabs on startup", &t, |ui| {
+                            let mut next = self.settings.restore_tabs;
+                            egui::ComboBox::from_id_salt("restore_tabs_combo")
+                                .selected_text(next.label())
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for mode in RestoreTabsMode::ALL {
+                                        if ui.selectable_label(next == mode, mode.label()).clicked()
+                                        {
+                                            next = mode;
+                                        }
+                                    }
+                                });
+                            if next != self.settings.restore_tabs {
+                                self.settings.restore_tabs = next;
                                 self.save_state();
                             }
                         });

@@ -1,6 +1,6 @@
 use egui::{
     Align, Color32, FontId, Frame, Id, Key, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense,
-    Shadow, Shape, Stroke, Ui, Vec2,
+    Shape, Stroke, Ui, Vec2,
 };
 use sfxcraft_audio::{decode_sound_item, platform_audio_backend_name, AudioEngine, ScanCache};
 use sfxcraft_core::*;
@@ -8,26 +8,12 @@ use sfxcraft_dsp::{export_wav, DecodedAudio, MidiNoteEvent, WaveformData};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+mod avatars;
 mod indexer;
 mod tabs_bar;
+mod theme;
 
-// Palette and metrics from the reference app's global stylesheet (styleSheetHardcodedModern,
-// decompiled; selector cited per token). Interaction states there are white-alpha overlays;
-// opaque tokens are the overlay composited over the noted surface, never invented.
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(16, 16, 16); // #101010 SideBar, UCSCategoryBrowserWidget, FileMetaDataUI
-pub const MENU_BAR_BG: Color32 = Color32::from_rgb(26, 26, 26); // QMenuBar background rgb(26,26,26)
-pub const BG_MAIN: Color32 = Color32::from_rgb(24, 24, 24); // #181818 PageScrollArea
-pub const BG_CARD: Color32 = Color32::from_rgb(32, 32, 32); // #202020 QHeaderView::section
-pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(50, 50, 50); // item:hover 0.08 white over #202020
-pub const BG_PILL_ACTIVE: Color32 = Color32::from_rgb(68, 68, 68); // #444444 TabButton#vertical:checked
-pub const BG_VERTICAL_TAB: Color32 = Color32::from_rgb(40, 40, 40); // #282828 TabButton#vertical
-pub const BG_VERTICAL_TAB_HOVER: Color32 = Color32::from_rgb(50, 50, 50); // #323232 TabButton#vertical:hover
-
-// White-alpha overlay scale (STYLEGUIDE.md), premultiplied so it blends in sRGB space.
-// egui's Color32::from_white_alpha converts through linear space and renders too bright.
-pub const OVERLAY_08: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20); // new-tab, tab-scroll, tab base
-pub const OVERLAY_12: Color32 = Color32::from_rgba_premultiplied(31, 31, 31, 31); // tab hover
-pub const OVERLAY_16: Color32 = Color32::from_rgba_premultiplied(41, 41, 41, 41); // active tab
+pub use theme::{apply_theme_visuals, UiTokens};
 
 // Tabs bar metrics (tabsUI.py:33-47, 105).
 pub const TAB_W: f32 = 142.0; // TAB_WIDTH
@@ -47,43 +33,6 @@ pub const PLAYER_NORMAL_MIN: f32 = 126.0; // drag below this snaps to compact
 pub const PLAYER_MAX_H: f32 = 320.0;
 pub const PLAYBAR_H: f32 = 52.0;
 pub const INFO_STRIP_H: f32 = 24.0;
-pub const BG_PLAYER: Color32 = Color32::from_rgb(0, 0, 0); // audioEditorView, waveformView: black
-
-// Pending adoption by the parity audit matrix; values cited, never invented.
-#[allow(dead_code)]
-pub const MENU_BG: Color32 = Color32::from_rgb(25, 25, 25); // QMenu rgb(25,25,25)
-#[allow(dead_code)]
-pub const DIALOG_BG: Color32 = Color32::from_rgb(8, 8, 8); // QDialog rgb(8,8,8)
-#[allow(dead_code)]
-pub const COMBO_POPUP_BG: Color32 = Color32::from_rgb(33, 33, 33); // QComboBox QAbstractItemView #212121
-pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0, 114, 255); // primaryColor QColor(0,114,255) #0072FF
-#[allow(dead_code)]
-pub const ACCENT_BLUE_HOVER: Color32 = Color32::from_rgb(10, 120, 255); // primary +10/+6/+4
-#[allow(dead_code)]
-pub const ACCENT_THIN: Color32 = Color32::from_rgb(51, 142, 255); // primary +51/+28/+0
-pub const ACCENT_SELECTED_ITEM: Color32 = Color32::from_rgb(6, 91, 195); // primary +6/-23/-58
-#[allow(dead_code)]
-pub const ATTENTION: Color32 = Color32::from_rgb(255, 125, 125); // ATTENTION_COLOR
-#[allow(dead_code)]
-pub const ATTENTION_HOVER: Color32 = Color32::from_rgb(255, 150, 150); // ATTENTION_COLOR_HOVER
-#[allow(dead_code)]
-pub const ALL_GOOD: Color32 = Color32::from_rgb(64, 232, 96); // ALL_GOOD_COLOR
-#[allow(dead_code)]
-pub const STATUS_WARNING: Color32 = Color32::from_rgb(255, 64, 52); // WARNING
-#[allow(dead_code)]
-pub const SEGMENTS_COLOR: Color32 = Color32::from_rgb(179, 0, 240); // SEGMENTS_COLOR
-#[allow(dead_code)]
-pub const SEGMENTS_DARK: Color32 = Color32::from_rgb(62, 33, 71); // SEGMENTS_COLOR_DARK
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgba_premultiplied(204, 204, 204, 204); // rgba(255,255,255,0.8)
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgba_premultiplied(153, 153, 153, 153); // rgba(255,255,255,0.6)
-pub const TEXT_MUTED: Color32 = Color32::from_rgba_premultiplied(102, 102, 102, 102); // rgba(255,255,255,0.4)
-#[allow(dead_code)]
-pub const TEXT_INFO: Color32 = Color32::from_rgba_premultiplied(77, 77, 77, 77); // rgba(255,255,255,0.3)
-#[allow(dead_code)]
-pub const TEXT_DISABLED: Color32 = Color32::from_rgba_premultiplied(51, 51, 51, 51); // rgba(255,255,255,0.2)
-#[allow(dead_code)]
-pub const TEXT_ALERT: Color32 = Color32::from_rgba_premultiplied(153, 45, 45, 153); // QLabel#alert rgba(255,75,75,0.6)
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(70, 70, 70); // GridLines="2" 0.2 white over #181818
 
 // Spec typography scale. egui points are 1:1 with reference px: egui scales
 // points by pixels_per_point (OS dpi), the same factor Qt applies to QSS px
@@ -94,12 +43,10 @@ const FL_STAR_START: f32 = 18.0;
 const FL_STAR_END: f32 = 48.0;
 const FL_ZONE_W: f32 = FL_STAR_END;
 const FL_HEADER_H: f32 = 24.0;
-/// Selected row background #0659C3.
-const FL_SELECTED_BG: Color32 = Color32::from_rgb(6, 89, 195);
-/// Header section divider: 1px BORDER_SUBTLE, inset from the header's top and bottom edges.
+/// Header section divider: 1px border token, inset from the header's top and bottom edges.
 const FL_HEADER_DIVIDER_INSET: f32 = 5.0;
 const FL_HEADER_DIVIDER_W: f32 = 1.0;
-/// Column reorder drag: slot marker is FL_SELECTED_BG, 2px, same inset as the dividers;
+/// Column reorder drag: slot marker is accent token, 2px, same inset as the dividers;
 /// the dragged header gets a 0.055 white wash.
 const FL_DRAG_MARKER_W: f32 = 2.0;
 const FL_DRAG_WASH: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
@@ -209,6 +156,8 @@ pub struct SFXCraftApp {
     pub shot_scene: Option<String>,
     pub frame_count: u32,
     pub screenshot_requested: bool,
+    applied_theme: Option<AppTheme>,
+    avatar_cache: avatars::AvatarCache,
 }
 
 impl SFXCraftApp {
@@ -265,7 +214,11 @@ impl SFXCraftApp {
                 "Curated Collections".to_string(),
             ),
             Some("collections") => (ViewKind::MyCollectionsGrid, "My Collections".to_string()),
-            Some("settings") => (
+            Some("settings") | Some("appearance") | Some("appearance-blue") => (
+                ViewKind::Settings(SettingsSection::Appearance),
+                "Settings".to_string(),
+            ),
+            Some("settings-playback") => (
                 ViewKind::Settings(SettingsSection::Playback),
                 "Settings".to_string(),
             ),
@@ -348,10 +301,14 @@ impl SFXCraftApp {
             index_rx: None,
             index_wanted: has_folders,
             index_announce: false,
-            shot_scene: initial_view.clone().filter(|v| v.starts_with("player")),
+            shot_scene: initial_view
+                .clone()
+                .filter(|v| v.starts_with("player") || v.ends_with("-blue")),
             screenshot_path,
             frame_count: 0,
             screenshot_requested: false,
+            applied_theme: None,
+            avatar_cache: avatars::AvatarCache::default(),
         };
 
         // Pre-select the first sound (without playing audio in screenshot mode) so the waveform is live immediately
@@ -395,10 +352,15 @@ impl SFXCraftApp {
         };
         match self.frame_count {
             2 => {
-                if let Some(id) = self.sounds.first().map(|s| s.id.clone()) {
-                    self.select_sound(&id, false);
+                if scene.ends_with("-blue") {
+                    self.settings.theme = AppTheme::ModernBlue;
                 }
-                self.player_compact = scene == "player-compact";
+                if scene.starts_with("player") {
+                    if let Some(id) = self.sounds.first().map(|s| s.id.clone()) {
+                        self.select_sound(&id, false);
+                    }
+                    self.player_compact = scene == "player-compact";
+                }
             }
             60 if scene == "player-options" => {
                 ctx.memory_mut(|m| m.open_popup(Id::new("player_options_popup")));
@@ -767,13 +729,17 @@ impl SFXCraftApp {
         tree
     }
 
-    // QMenu::item contract: transparent rest background, 0.08 white hover, square corners.
-    fn menu_item_visuals(ui: &mut Ui) {
+    pub fn tokens(&self) -> UiTokens {
+        UiTokens::for_theme(self.settings.theme)
+    }
+
+    // QMenu::item contract: transparent rest background, theme hover, square corners.
+    fn menu_item_visuals(ui: &mut Ui, t: &UiTokens) {
         let v = ui.visuals_mut();
         v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
         v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
-        v.widgets.hovered.bg_fill = Color32::from_rgb(43, 43, 43); // 0.08 white over #191919
-        v.widgets.active.bg_fill = Color32::from_rgb(43, 43, 43);
+        v.widgets.hovered.bg_fill = t.bg_menu_hover;
+        v.widgets.active.bg_fill = t.bg_menu_hover;
         v.widgets.inactive.rounding = Rounding::same(0.0);
         v.widgets.hovered.rounding = Rounding::same(0.0);
         v.widgets.active.rounding = Rounding::same(0.0);
@@ -781,16 +747,17 @@ impl SFXCraftApp {
 
     /// Checkbox for menus: menu_item_visuals makes widget fills transparent, which hides the
     /// box, so draw an explicit outline and a filled accent box when ticked.
-    fn menu_checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Response {
+    fn menu_checkbox(ui: &mut Ui, value: &mut bool, label: &str, t: &UiTokens) -> egui::Response {
         ui.scope(|ui| {
             let v = ui.visuals_mut();
-            let outline = Stroke::new(1.0_f32, Color32::from_rgb(140, 140, 140));
+            let outline = Stroke::new(1.0_f32, t.border_strong);
             v.widgets.inactive.bg_stroke = outline;
-            v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            v.widgets.active.bg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-            v.widgets.inactive.bg_fill = Color32::from_rgb(40, 40, 40);
-            v.widgets.hovered.bg_fill = Color32::from_rgb(55, 55, 55);
-            v.selection.bg_fill = ACCENT_BLUE;
+            v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, t.text_bright);
+            v.widgets.active.bg_stroke = Stroke::new(1.0_f32, t.text_bright);
+            v.widgets.inactive.bg_fill = t.bg_raised;
+            v.widgets.hovered.bg_fill = t.bg_hover;
+            v.selection.bg_fill = t.accent;
+            v.selection.stroke = Stroke::new(1.0_f32, t.on_accent);
             ui.checkbox(value, label)
         })
         .inner
@@ -811,41 +778,15 @@ impl SFXCraftApp {
                 .insert(0, "segoe_ui".to_owned());
             ctx.set_fonts(fonts);
         }
-        let mut style = (*ctx.style()).clone();
-        style.visuals = egui::Visuals::dark();
-        style.visuals.panel_fill = BG_MAIN;
-        // shortcut: egui has one fill for menus, popups, tooltips and windows, QMenu wins
-        style.visuals.window_fill = MENU_BG;
-        style.visuals.menu_rounding = Rounding::same(0.0); // QMenu has no radius rule
-        style.visuals.window_stroke = Stroke::NONE; // QMenu has no border rule
-        style.visuals.popup_shadow = Shadow::NONE; // reference has no popup shadows
-        let mut text_styles = BTreeMap::new();
-        text_styles.insert(egui::TextStyle::Heading, FontId::proportional(FONT_TITLE));
-        text_styles.insert(egui::TextStyle::Body, FontId::proportional(FONT_BODY));
-        text_styles.insert(egui::TextStyle::Button, FontId::proportional(FONT_BODY));
-        text_styles.insert(egui::TextStyle::Small, FontId::proportional(FONT_SMALL));
-        text_styles.insert(egui::TextStyle::Monospace, FontId::monospace(FONT_BODY));
-        style.text_styles = text_styles;
-        style.visuals.extreme_bg_color = BG_SIDEBAR;
-        style.visuals.faint_bg_color = Color32::from_rgb(29, 29, 29); // Contrast="2" root 0.02 white over #181818
-        style.visuals.selection.bg_fill = ACCENT_SELECTED_ITEM; // fileListTree::item:selected
-        style.visuals.selection.stroke = Stroke::NONE; // selections have no outline in the reference
-        style.visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-        style.visuals.widgets.noninteractive.bg_fill = BG_CARD;
-        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(52, 52, 52); // topBarButton 0.12 white over #181818
-        style.visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(61, 61, 61); // topBarButton:hover 0.16 white over #181818
-        style.visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-        style.visuals.widgets.active.bg_fill = ACCENT_BLUE;
-        style.visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE);
-        style.visuals.widgets.inactive.rounding = Rounding::same(4.0);
-        style.visuals.widgets.hovered.rounding = Rounding::same(4.0);
-        style.visuals.widgets.active.rounding = Rounding::same(4.0);
-        style.spacing.item_spacing = Vec2::new(8.0, 6.0);
-        ctx.set_style(style);
+        apply_theme_visuals(ctx, AppTheme::default());
     }
 
     pub fn ui_frame(&mut self, ctx: &egui::Context) {
+        if self.applied_theme != Some(self.settings.theme) {
+            apply_theme_visuals(ctx, self.settings.theme);
+            self.applied_theme = Some(self.settings.theme);
+        }
+        let t = self.tokens();
         let now = ctx.input(|i| i.time);
         self.poll_index(ctx, now);
 
@@ -962,7 +903,7 @@ impl SFXCraftApp {
             .exact_height(26.0)
             .frame(
                 Frame::none()
-                    .fill(MENU_BAR_BG)
+                    .fill(t.bg_menu_bar)
                     .inner_margin(Margin::symmetric(8.0, 3.0)),
             )
             .show(ctx, |ui| {
@@ -974,9 +915,9 @@ impl SFXCraftApp {
             .exact_height(42.0)
             .frame(
                 Frame::none()
-                    .fill(BG_MAIN)
+                    .fill(t.bg_main)
                     .inner_margin(Margin::symmetric(10.0, 6.0))
-                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
+                    .stroke(Stroke::new(1.0_f32, t.border)),
             )
             .show(ctx, |ui| {
                 self.render_search_and_tabs(ui, now);
@@ -998,9 +939,9 @@ impl SFXCraftApp {
                 .exact_height(shown_h)
                 .frame(
                     Frame::none()
-                        .fill(BG_PLAYER)
+                        .fill(t.bg_player)
                         .inner_margin(Margin::symmetric(0.0, 0.0))
-                        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE)),
+                        .stroke(Stroke::new(1.0_f32, t.border)),
                 )
                 .show(ctx, |ui| {
                     self.render_player_resize_grip(ui);
@@ -1016,9 +957,9 @@ impl SFXCraftApp {
             .max_width(340.0)
             .frame(
                 Frame::none()
-                    .fill(BG_SIDEBAR)
+                    .fill(t.bg_sidebar)
                     .inner_margin(Margin::symmetric(10.0, 8.0))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(30, 30, 32))),
+                    .stroke(Stroke::new(1.0_f32, t.border_sidebar)),
             )
             .show(ctx, |ui| {
                 let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
@@ -1031,7 +972,7 @@ impl SFXCraftApp {
 
         // 5. Main Central Workspace
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(BG_MAIN))
+            .frame(Frame::none().fill(t.bg_main))
             .show(ctx, |ui| {
                 // Subtle tinted backdrop for Starred (forest green, picture-5) or UserCollection (collection color, picture-9)
                 self.paint_view_tint(ui);
@@ -1063,14 +1004,14 @@ impl SFXCraftApp {
                     .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -170.0))
                     .show(ctx, |ui| {
                         Frame::none()
-                            .fill(Color32::from_rgb(38, 42, 52))
+                            .fill(t.bg_toast)
                             .rounding(Rounding::same(6.0))
-                            .stroke(Stroke::new(1.0_f32, ACCENT_BLUE))
+                            .stroke(Stroke::new(1.0_f32, t.accent))
                             .inner_margin(Margin::symmetric(12.0, 7.0))
                             .show(ui, |ui| {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(msg).color(Color32::WHITE).size(FONT_H2),
+                                        RichText::new(msg).color(t.text_bright).size(FONT_H2),
                                     )
                                     .extend(),
                                 );
@@ -1116,34 +1057,30 @@ impl SFXCraftApp {
         };
         if let Some(c) = tint {
             let rect = ui.max_rect();
-            let steps = 16;
-            let painter = ui.painter();
-            let h = rect.height() / steps as f32;
-            for i in 0..steps {
-                let frac = 1.0 - (i as f32 / steps as f32);
-                let alpha = (c.a() as f32 * frac * frac) as u8;
-                let band = Rect::from_min_max(
-                    Pos2::new(rect.left(), rect.top() + i as f32 * h),
-                    Pos2::new(rect.right(), rect.top() + (i + 1) as f32 * h + 1.0),
-                );
-                painter.rect_filled(
-                    band,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha),
-                );
-            }
+            let mut mesh = egui::Mesh::default();
+            let top_col = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), c.a());
+            let bot_col = Color32::TRANSPARENT;
+            let fade_bottom = rect.top() + (rect.height() * 0.65).min(360.0);
+            mesh.colored_vertex(Pos2::new(rect.left(), rect.top()), top_col);
+            mesh.colored_vertex(Pos2::new(rect.right(), rect.top()), top_col);
+            mesh.colored_vertex(Pos2::new(rect.right(), fade_bottom), bot_col);
+            mesh.colored_vertex(Pos2::new(rect.left(), fade_bottom), bot_col);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            ui.painter().add(Shape::mesh(mesh));
         }
     }
 
     fn render_menu_bar(&mut self, ui: &mut Ui, now: f64) {
+        let t = self.tokens();
         egui::menu::bar(ui, |ui| {
             ui.spacing_mut().button_padding = Vec2::new(6.0, 2.0);
             ui.menu_button(
                 RichText::new("File")
                     .size(FONT_MENU_BAR)
-                    .color(TEXT_PRIMARY),
+                    .color(t.text_primary),
                 |ui| {
-                    Self::menu_item_visuals(ui);
+                    Self::menu_item_visuals(ui, &t);
                     if ui.button("Add Local Folder...").clicked() {
                         ui.close_menu();
                         self.add_local_folder_dialog(now);
@@ -1160,7 +1097,7 @@ impl SFXCraftApp {
                     if ui.button("Settings").clicked() {
                         ui.close_menu();
                         self.navigate_current_tab(
-                            ViewKind::Settings(SettingsSection::Playback),
+                            ViewKind::Settings(SettingsSection::Appearance),
                             "Settings",
                         );
                     }
@@ -1169,9 +1106,9 @@ impl SFXCraftApp {
             ui.menu_button(
                 RichText::new("Edit")
                     .size(FONT_MENU_BAR)
-                    .color(TEXT_PRIMARY),
+                    .color(t.text_primary),
                 |ui| {
-                    Self::menu_item_visuals(ui);
+                    Self::menu_item_visuals(ui, &t);
                     if ui.button("Toggle Star on Selected (S)").clicked() {
                         ui.close_menu();
                         if let Some(id) = self.selected_sound_id.clone() {
@@ -1197,9 +1134,9 @@ impl SFXCraftApp {
             ui.menu_button(
                 RichText::new("Database")
                     .size(FONT_MENU_BAR)
-                    .color(TEXT_PRIMARY),
+                    .color(t.text_primary),
                 |ui| {
-                    Self::menu_item_visuals(ui);
+                    Self::menu_item_visuals(ui, &t);
                     if ui.button("Rescan Local Folders").clicked() {
                         ui.close_menu();
                         self.rescan_local_folders(now);
@@ -1223,9 +1160,9 @@ impl SFXCraftApp {
             ui.menu_button(
                 RichText::new("Window")
                     .size(FONT_MENU_BAR)
-                    .color(TEXT_PRIMARY),
+                    .color(t.text_primary),
                 |ui| {
-                    Self::menu_item_visuals(ui);
+                    Self::menu_item_visuals(ui, &t);
                     if ui
                         .checkbox(&mut self.show_waveform_panel, "Show Waveform Player")
                         .clicked()
@@ -1241,9 +1178,9 @@ impl SFXCraftApp {
             ui.menu_button(
                 RichText::new("Help")
                     .size(FONT_MENU_BAR)
-                    .color(TEXT_PRIMARY),
+                    .color(t.text_primary),
                 |ui| {
-                    Self::menu_item_visuals(ui);
+                    Self::menu_item_visuals(ui, &t);
                     ui.label(RichText::new("SFXCraft - Desktop Sound Effects Browser").strong());
                     ui.label(
                         "Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse",
@@ -1441,11 +1378,12 @@ impl SFXCraftApp {
                             ui.memory_mut(|m| m.close_popup());
                         }
                         // Context menu: search history and bar size per the QLineEdit menu.
+                        let t = self.tokens();
                         resp.context_menu(|ui| {
-                            Self::menu_item_visuals(ui);
+                            Self::menu_item_visuals(ui, &t);
                             let hist: Vec<String> = self.search_history.clone();
                             ui.menu_button("Search history", |ui| {
-                                Self::menu_item_visuals(ui);
+                                Self::menu_item_visuals(ui, &t);
                                 for h in &hist {
                                     if ui.button(h).clicked() {
                                         let q = h.clone();
@@ -1455,7 +1393,7 @@ impl SFXCraftApp {
                                 }
                             });
                             ui.menu_button("Search bar size", |ui| {
-                                Self::menu_item_visuals(ui);
+                                Self::menu_item_visuals(ui, &t);
                                 for (label, w) in
                                     [("Normal", 420.0), ("Large", 510.0), ("Extra large", 600.0)]
                                 {
@@ -1573,34 +1511,35 @@ impl SFXCraftApp {
             self.render_tabs_strip(ui, strip_room, _now);
 
             // Right-aligned utility buttons
+            let t = self.tokens();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
                 let gear_btn =
                     egui::Button::new(RichText::new("⚙").size(FONT_TITLE).color(if in_settings {
-                        ACCENT_BLUE
+                        t.accent
                     } else {
-                        TEXT_SECONDARY
+                        t.text_secondary
                     }))
-                    .fill(Color32::from_rgb(42, 42, 46))
+                    .fill(t.bg_raised)
                     .min_size(Vec2::new(28.0, 26.0));
                 if ui.add(gear_btn).on_hover_text("Settings").clicked() {
                     if in_settings {
                         self.navigate_current_tab(ViewKind::Home, "Home");
                     } else {
                         self.navigate_current_tab(
-                            ViewKind::Settings(SettingsSection::Playback),
+                            ViewKind::Settings(SettingsSection::Appearance),
                             "Settings",
                         );
                     }
                 }
 
                 let wf_color = if self.show_waveform_panel {
-                    ACCENT_BLUE
+                    t.accent
                 } else {
-                    TEXT_SECONDARY
+                    t.text_secondary
                 };
                 let wf_btn = egui::Button::new(RichText::new("").size(FONT_H2))
-                    .fill(Color32::from_rgb(42, 42, 46))
+                    .fill(t.bg_raised)
                     .min_size(Vec2::new(28.0, 26.0));
                 let wf_resp = ui.add(wf_btn);
                 // Mini waveform, painter-drawn: no reference glyph exists and font
@@ -1672,6 +1611,7 @@ impl SFXCraftApp {
 
     /// The 44x32 mode/dots button opening the advanced search popup.
     fn render_advanced_search_button(&mut self, ui: &mut Ui, has_filters: bool, popup_id: Id) {
+        let t = self.tokens();
         let (r, sr) = ui.allocate_exact_size(Vec2::new(44.0, 32.0), Sense::click());
         if sr.hovered() {
             ui.painter()
@@ -1679,7 +1619,7 @@ impl SFXCraftApp {
         }
         // hasFilters tints the icon; otherwise 0.6 black on white.
         let tint = if has_filters {
-            ACCENT_BLUE
+            t.accent
         } else {
             Color32::from_rgb(102, 102, 102)
         };
@@ -1710,6 +1650,7 @@ impl SFXCraftApp {
 
     /// One _ModeCard: height 56, margins 10, icon 20, title 14px, subtitle 11px.
     fn render_mode_card(&mut self, ui: &mut Ui, mode: SearchMode, title: &str, subtitle: &str) {
+        let t = self.tokens();
         let active = self.settings.search_mode == mode;
         // Natural language is unavailable until the local model milestone lands.
         let unavailable = mode == SearchMode::NaturalLanguage;
@@ -1720,33 +1661,21 @@ impl SFXCraftApp {
         };
         let (r, sr) = ui.allocate_exact_size(Vec2::new(182.0, 56.0), sense);
         let bg = if active {
-            ACCENT_BLUE
+            t.accent
         } else if unavailable {
-            Color32::from_rgb(33, 33, 33) // 0.04 white over #191919
+            t.bg_surface
         } else if sr.hovered() {
-            Color32::from_rgb(47, 47, 47) // 0.10 white over #191919
+            t.bg_hover
         } else {
-            Color32::from_rgb(38, 38, 38) // 0.06 white over #191919
+            t.bg_raised
         };
         ui.painter().rect_filled(r, Rounding::same(5.0), bg);
-        // Card text per advancedSearchOptionsWidget.py:134-144: active is full
-        // on-accent with an 0.85 subtitle, inactive is full text with an 0.55
-        // subtitle, unavailable is 0.40/0.30.
         let (title_col, sub_col) = if active {
-            (
-                Color32::WHITE,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 217),
-            )
+            (t.on_accent, t.on_accent_muted)
         } else if unavailable {
-            (
-                Color32::from_rgba_unmultiplied(255, 255, 255, 102),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 77),
-            )
+            (t.text_muted, t.text_muted)
         } else {
-            (
-                Color32::WHITE,
-                Color32::from_rgba_unmultiplied(255, 255, 255, 140),
-            )
+            (t.text_bright, t.text_secondary)
         };
         let content = r.min + Vec2::new(10.0, 10.0);
         // Icon 20x20: speech bubble, slider, text lines; our own shapes, the
@@ -1809,20 +1738,21 @@ impl SFXCraftApp {
 
     /// The 580px advanced search options popup below the mode button.
     fn render_advanced_search_popup(&mut self, ui: &mut Ui, popup_id: Id, anchor: &egui::Response) {
+        let t = self.tokens();
         egui::popup_below_widget(
             ui,
             popup_id,
             anchor,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
-                Self::menu_item_visuals(ui);
+                Self::menu_item_visuals(ui, &t);
                 ui.set_width(580.0); // fixed width per advancedSearchOptionsWidget.py
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                     ui.label(
                         RichText::new("Search mode")
                             .size(FONT_BODY)
-                            .color(TEXT_PRIMARY),
+                            .color(t.text_primary),
                     );
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
@@ -1849,20 +1779,19 @@ impl SFXCraftApp {
                     // Attention-tinted status pill while natural language is unavailable.
                     let pill_w = ui.available_width();
                     let (r, _) = ui.allocate_exact_size(Vec2::new(pill_w, 48.0), Sense::hover());
-                    // ATTENTION at 0.12 over #191919.
                     ui.painter()
-                        .rect_filled(r, Rounding::same(6.0), Color32::from_rgb(53, 37, 37));
+                        .rect_filled(r, Rounding::same(6.0), t.danger_bg);
                     ui.painter().circle_filled(
                         r.left_center() + Vec2::new(12.0, 0.0),
                         3.0,
-                        ATTENTION,
+                        t.text_alert,
                     );
                     ui.painter().text(
                         r.left_center() + Vec2::new(28.0, 0.0),
                         egui::Align2::LEFT_CENTER,
                         "Natural language search needs the model from the find-similar milestone",
                         FontId::proportional(13.0), // 13px per the pill contract
-                        TEXT_PRIMARY,
+                        t.text_primary,
                     );
                     // shortcut: both toggles are stored but inert; local ranking and
                     // synonym engines do not exist yet, apply them when they land.
@@ -1881,7 +1810,7 @@ impl SFXCraftApp {
                         ui.label(
                             RichText::new("Search in")
                                 .size(FONT_BODY)
-                                .color(TEXT_PRIMARY),
+                                .color(t.text_primary),
                         );
                         let scope = self.settings.search_in;
                         egui::ComboBox::from_id_salt("search_in_scope")
@@ -1892,7 +1821,11 @@ impl SFXCraftApp {
                                 }
                             });
                         ui.end_row();
-                        ui.label(RichText::new("Sort by").size(FONT_BODY).color(TEXT_PRIMARY));
+                        ui.label(
+                            RichText::new("Sort by")
+                                .size(FONT_BODY)
+                                .color(t.text_primary),
+                        );
                         egui::ComboBox::from_id_salt("sort_by_col")
                             .selected_text(self.sort_col.label())
                             .show_ui(ui, |ui| {
@@ -1914,7 +1847,7 @@ impl SFXCraftApp {
                         ui.label(
                             RichText::new("Exclude words")
                                 .size(FONT_BODY)
-                                .color(TEXT_PRIMARY),
+                                .color(t.text_primary),
                         );
                         let mut excl = self.exclude_words.clone();
                         let r = ui.add(
@@ -1929,7 +1862,7 @@ impl SFXCraftApp {
                         ui.label(
                             RichText::new("Match exactly")
                                 .size(FONT_BODY)
-                                .color(TEXT_PRIMARY),
+                                .color(t.text_primary),
                         );
                         let mut exact = self.match_exactly.clone();
                         let r = ui.add(
@@ -1948,11 +1881,9 @@ impl SFXCraftApp {
                             .add_sized(
                                 Vec2::new(100.0, 26.0),
                                 egui::Button::new(
-                                    RichText::new("Search")
-                                        .size(FONT_BODY)
-                                        .color(Color32::WHITE),
+                                    RichText::new("Search").size(FONT_BODY).color(t.on_accent),
                                 )
-                                .fill(ACCENT_BLUE),
+                                .fill(t.accent),
                             )
                             .clicked()
                         {
@@ -1963,9 +1894,9 @@ impl SFXCraftApp {
                             .add_sized(
                                 Vec2::new(100.0, 26.0),
                                 egui::Button::new(
-                                    RichText::new("Reset").size(FONT_BODY).color(Color32::WHITE),
+                                    RichText::new("Reset").size(FONT_BODY).color(t.text_primary),
                                 )
-                                .fill(Color32::from_rgb(62, 62, 62)), // 0.16 white over #191919
+                                .fill(t.bg_widget_hovered),
                             )
                             .clicked()
                         {
@@ -1984,10 +1915,11 @@ impl SFXCraftApp {
     }
 
     fn render_main_sidebar(&mut self, ui: &mut Ui, now: f64) {
+        let t = self.tokens();
         egui::ScrollArea::vertical().show(ui, |ui| {
             // Top Home link
             let is_home = matches!(self.current_tab().view, ViewKind::Home);
-            if sidebar_row(ui, "Home", is_home, None) {
+            if sidebar_row(ui, "Home", is_home, SidebarIcon::None, &t) {
                 self.navigate_current_tab(ViewKind::Home, "Home");
             }
             ui.add_space(10.0);
@@ -1997,14 +1929,14 @@ impl SFXCraftApp {
                 ui.label(
                     RichText::new("LIBRARIES")
                         .size(FONT_SMALL)
-                        .color(TEXT_MUTED)
+                        .color(t.text_muted)
                         .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY),
+                                RichText::new("+").size(FONT_H2).color(t.text_secondary),
                             )
                             .frame(false),
                         )
@@ -2018,28 +1950,25 @@ impl SFXCraftApp {
             ui.add_space(2.0);
 
             let is_all_local = matches!(self.current_tab().view, ViewKind::AllLocal);
-            if sidebar_row(ui, "v  Local", is_all_local, None) {
+            if sidebar_row(ui, "Local", is_all_local, SidebarIcon::Chevron(1.0), &t) {
                 self.navigate_current_tab(ViewKind::AllLocal, "Local");
             }
 
             let tree = self.pack_tree();
             let current_view = self.current_tab().view.clone();
+            let row_step = 24.0 + ui.spacing().item_spacing.y;
             for (pack, subfolders) in tree {
                 let expanded = self.expanded_packs.contains(&pack);
+                let open_t = ui.ctx().animate_bool_with_time(
+                    Id::new(("pack_expand", pack.as_str())),
+                    expanded,
+                    0.16,
+                );
                 let is_pack_selected = current_view == ViewKind::Pack(pack.clone());
                 ui.horizontal(|ui| {
-                    ui.add_space(6.0);
-                    let arrow = if expanded { "v" } else { ">" };
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(arrow).size(FONT_SMALL).color(TEXT_MUTED),
-                            )
-                            .frame(false)
-                            .min_size(Vec2::new(14.0, 20.0)),
-                        )
-                        .clicked()
-                    {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    ui.add_space(4.0);
+                    if sidebar_chevron_button(ui, open_t, &t) {
                         if expanded {
                             self.expanded_packs.remove(&pack);
                         } else {
@@ -2047,22 +1976,38 @@ impl SFXCraftApp {
                         }
                     }
                     let enabled = self.enabled_packs.entry(pack.clone()).or_insert(true);
-                    ui.checkbox(enabled, "");
-                    if sidebar_row(ui, &pack, is_pack_selected, None) {
+                    themed_checkbox(ui, enabled, &t);
+                    if sidebar_row(ui, &pack, is_pack_selected, SidebarIcon::Folder, &t) {
                         self.navigate_current_tab(ViewKind::Pack(pack.clone()), pack.clone());
                     }
                 });
 
-                if expanded {
+                if open_t > 0.0 && !subfolders.is_empty() {
+                    let full_h = subfolders.len() as f32 * row_step;
+                    let ease = 1.0 - (1.0 - open_t).powi(3); // easeOutCubic
+                    let shown_h = (full_h * ease).max(1.0);
+                    let (clip_rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), shown_h),
+                        Sense::hover(),
+                    );
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(Rect::from_min_size(
+                                clip_rect.min,
+                                Vec2::new(clip_rect.width(), full_h),
+                            ))
+                            .layout(Layout::top_down(Align::LEFT)),
+                    );
+                    child.set_clip_rect(clip_rect.intersect(ui.clip_rect()));
                     for sub in subfolders {
                         let selected = current_view
                             == ViewKind::Subfolder {
                                 pack: pack.clone(),
                                 subfolder: sub.clone(),
                             };
-                        ui.horizontal(|ui| {
+                        child.horizontal(|ui| {
                             ui.add_space(34.0);
-                            if sidebar_row(ui, &format!("📁  {}", sub), selected, None) {
+                            if sidebar_row(ui, &sub, selected, SidebarIcon::Folder, &t) {
                                 self.navigate_current_tab(
                                     ViewKind::Subfolder {
                                         pack: pack.clone(),
@@ -2083,14 +2028,14 @@ impl SFXCraftApp {
                 ui.label(
                     RichText::new("COLLECTIONS")
                         .size(FONT_SMALL)
-                        .color(TEXT_MUTED)
+                        .color(t.text_muted)
                         .strong(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new("+").size(FONT_H2).color(TEXT_SECONDARY),
+                                RichText::new("+").size(FONT_H2).color(t.text_secondary),
                             )
                             .frame(false),
                         )
@@ -2108,7 +2053,8 @@ impl SFXCraftApp {
                 ui,
                 &format!("☆  Starred  ({})", self.starred_ids.len()),
                 is_starred,
-                None,
+                SidebarIcon::None,
+                &t,
             ) {
                 self.navigate_current_tab(ViewKind::Starred, "Starred");
             }
@@ -2121,13 +2067,20 @@ impl SFXCraftApp {
                 ui,
                 "Curated Collections",
                 is_curated,
-                Some(Color32::from_rgb(76, 152, 184)),
+                SidebarIcon::Dot(t.accent),
+                &t,
             ) {
                 self.navigate_current_tab(ViewKind::CuratedCollectionsGrid, "Curated Collections");
             }
 
             let is_my_cols = current_view == ViewKind::MyCollectionsGrid;
-            if sidebar_row(ui, "v  My Collections", is_my_cols, None) {
+            if sidebar_row(
+                ui,
+                "My Collections",
+                is_my_cols,
+                SidebarIcon::Chevron(1.0),
+                &t,
+            ) {
                 self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
             }
 
@@ -2137,7 +2090,7 @@ impl SFXCraftApp {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
                     let dot = Color32::from_rgb(col.color[0], col.color[1], col.color[2]);
-                    if sidebar_row(ui, &col.name, selected, Some(dot)) {
+                    if sidebar_row(ui, &col.name, selected, SidebarIcon::Dot(dot), &t) {
                         self.navigate_current_tab(
                             ViewKind::UserCollection(col.id.clone()),
                             col.name.clone(),
@@ -2152,24 +2105,44 @@ impl SFXCraftApp {
             ui.label(
                 RichText::new("ACTIVITY")
                     .size(FONT_SMALL)
-                    .color(TEXT_MUTED)
+                    .color(t.text_muted)
                     .strong(),
             );
             ui.add_space(2.0);
-            let hist_label = if self.search_history_open {
-                "v  Search history"
-            } else {
-                ">  Search history"
-            };
-            if sidebar_row(ui, hist_label, false, None) {
+            let hist_open_t = ui.ctx().animate_bool_with_time(
+                Id::new("search_history_expand"),
+                self.search_history_open,
+                0.16,
+            );
+            if sidebar_row(
+                ui,
+                "Search history",
+                false,
+                SidebarIcon::Chevron(hist_open_t),
+                &t,
+            ) {
                 self.search_history_open = !self.search_history_open;
             }
-            if self.search_history_open {
+            if hist_open_t > 0.0 && !self.search_history.is_empty() {
                 let history = self.search_history.clone();
+                let full_h = history.len() as f32 * row_step;
+                let ease = 1.0 - (1.0 - hist_open_t).powi(3);
+                let shown_h = (full_h * ease).max(1.0);
+                let (clip_rect, _) = ui
+                    .allocate_exact_size(Vec2::new(ui.available_width(), shown_h), Sense::hover());
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(
+                            clip_rect.min,
+                            Vec2::new(clip_rect.width(), full_h),
+                        ))
+                        .layout(Layout::top_down(Align::LEFT)),
+                );
+                child.set_clip_rect(clip_rect.intersect(ui.clip_rect()));
                 for h in history {
-                    ui.horizontal(|ui| {
+                    child.horizontal(|ui| {
                         ui.add_space(18.0);
-                        if sidebar_row(ui, &format!("🔍 {}", h), false, None) {
+                        if sidebar_row(ui, &format!("🔍 {}", h), false, SidebarIcon::None, &t) {
                             self.current_tab_mut().search_query = h.clone();
                             self.navigate_current_tab(ViewKind::AllLocal, format!("Search: {}", h));
                         }
@@ -2180,29 +2153,31 @@ impl SFXCraftApp {
     }
 
     fn render_settings_sidebar(&mut self, ui: &mut Ui) {
-        if sidebar_row(ui, "<  Back to Sounds", false, None) {
+        let t = self.tokens();
+        if sidebar_row(ui, "<  Back to Sounds", false, SidebarIcon::None, &t) {
             self.navigate_current_tab(ViewKind::Home, "Home");
             return;
         }
         ui.add_space(12.0);
         let cur = match self.current_tab().view {
             ViewKind::Settings(s) => s,
-            _ => SettingsSection::Playback,
+            _ => SettingsSection::Appearance,
         };
         ui.label(
             RichText::new("GENERAL")
                 .size(FONT_SMALL)
-                .color(TEXT_MUTED)
+                .color(t.text_muted)
                 .strong(),
         );
         for (sec, label) in [
+            (SettingsSection::Appearance, "Appearance / Themes"),
             (SettingsSection::AudioDevice, "Audio Device"),
             (SettingsSection::Playback, "Playback"),
             (SettingsSection::Waveform, "Waveform"),
             (SettingsSection::Plugins, "Plugins (CLAP / VST3 / AU)"),
             (SettingsSection::Export, "Export"),
         ] {
-            if sidebar_row(ui, label, cur == sec, None) {
+            if sidebar_row(ui, label, cur == sec, SidebarIcon::None, &t) {
                 self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
             }
         }
@@ -2210,7 +2185,7 @@ impl SFXCraftApp {
         ui.label(
             RichText::new("DATABASE")
                 .size(FONT_SMALL)
-                .color(TEXT_MUTED)
+                .color(t.text_muted)
                 .strong(),
         );
         for (sec, label) in [
@@ -2218,26 +2193,33 @@ impl SFXCraftApp {
             (SettingsSection::Columns, "Columns"),
             (SettingsSection::Ucs, "Universal Category System (UCS)"),
         ] {
-            if sidebar_row(ui, label, cur == sec, None) {
+            if sidebar_row(ui, label, cur == sec, SidebarIcon::None, &t) {
                 self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
             }
         }
     }
 
     fn render_home_view(&mut self, ui: &mut Ui, now: f64) {
+        let t = self.tokens();
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.label(
                 RichText::new("Collections")
                     .size(FONT_TITLE)
-                    .color(TEXT_SECONDARY),
+                    .color(t.text_secondary),
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
-                if home_card(ui, "Starred", "star", Color32::from_rgb(76, 76, 80)) {
+                if home_card(ui, "Starred", "star", Color32::from_rgb(76, 76, 80), &t) {
                     self.navigate_current_tab(ViewKind::Starred, "Starred");
                 }
-                if home_card(ui, "My Collections", "globe", Color32::from_rgb(76, 76, 80)) {
+                if home_card(
+                    ui,
+                    "My Collections",
+                    "globe",
+                    Color32::from_rgb(76, 76, 80),
+                    &t,
+                ) {
                     self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
                 }
                 if home_card(
@@ -2245,6 +2227,7 @@ impl SFXCraftApp {
                     "Curated Collections",
                     "wave_circle",
                     Color32::from_rgb(56, 94, 108),
+                    &t,
                 ) {
                     self.navigate_current_tab(
                         ViewKind::CuratedCollectionsGrid,
@@ -2257,12 +2240,12 @@ impl SFXCraftApp {
             ui.label(
                 RichText::new("Libraries")
                     .size(FONT_TITLE)
-                    .color(TEXT_SECONDARY),
+                    .color(t.text_secondary),
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
-                if home_card(ui, "Local", "drive", Color32::from_rgb(76, 76, 80)) {
+                if home_card(ui, "Local", "drive", Color32::from_rgb(76, 76, 80), &t) {
                     self.navigate_current_tab(ViewKind::AllLocal, "Local");
                 }
                 if home_card(
@@ -2270,12 +2253,13 @@ impl SFXCraftApp {
                     "Add Folder",
                     "folder_plus",
                     Color32::from_rgb(66, 76, 88),
+                    &t,
                 ) {
                     self.add_local_folder_dialog(now);
                 }
-                if home_card(ui, "Settings", "sliders", Color32::from_rgb(70, 70, 76)) {
+                if home_card(ui, "Settings", "sliders", Color32::from_rgb(70, 70, 76), &t) {
                     self.navigate_current_tab(
-                        ViewKind::Settings(SettingsSection::Playback),
+                        ViewKind::Settings(SettingsSection::Appearance),
                         "Settings",
                     );
                 }
@@ -2284,10 +2268,11 @@ impl SFXCraftApp {
     }
 
     fn render_curated_grid(&mut self, ui: &mut Ui) {
+        let t = self.tokens();
         ui.horizontal(|ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(FONT_H2))
+                    egui::Button::new(RichText::new("Home").color(t.text_secondary).size(FONT_H2))
                         .frame(false),
                 )
                 .clicked()
@@ -2296,17 +2281,20 @@ impl SFXCraftApp {
             }
             ui.label(
                 RichText::new("/  Curated Collections")
-                    .color(TEXT_PRIMARY)
+                    .color(t.text_primary)
                     .size(FONT_H2),
             );
         });
         ui.add_space(12.0);
         let curated = self.curated.clone();
+        let art = self.settings.collection_art_style;
+        let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
                 for c in curated {
-                    if curated_card(ui, &c) {
+                    let tex = self.avatar_cache.get_or_load(&ctx, art, c.name);
+                    if curated_card(ui, &c, tex.as_ref(), &t) {
                         self.navigate_current_tab(
                             ViewKind::CuratedCollection(c.id.to_string()),
                             c.name,
@@ -2318,10 +2306,11 @@ impl SFXCraftApp {
     }
 
     fn render_my_collections_grid(&mut self, ui: &mut Ui) {
+        let t = self.tokens();
         ui.horizontal(|ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(FONT_H2))
+                    egui::Button::new(RichText::new("Home").color(t.text_secondary).size(FONT_H2))
                         .frame(false),
                 )
                 .clicked()
@@ -2330,21 +2319,26 @@ impl SFXCraftApp {
             }
             ui.label(
                 RichText::new("/  My Collections")
-                    .color(TEXT_PRIMARY)
+                    .color(t.text_primary)
                     .size(FONT_H2),
             );
         });
         ui.add_space(12.0);
         let cols = self.collections.clone();
+        let art = self.settings.collection_art_style;
+        let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
                 for c in cols {
+                    let tex = self.avatar_cache.get_or_load(&ctx, art, &c.name);
                     if collection_sphere_card(
                         ui,
                         &c.name,
                         Color32::from_rgb(c.color[0], c.color[1], c.color[2]),
                         c.sound_ids.len(),
+                        tex.as_ref(),
+                        &t,
                     ) {
                         self.navigate_current_tab(
                             ViewKind::UserCollection(c.id.clone()),
@@ -2357,6 +2351,7 @@ impl SFXCraftApp {
                     "+ New Collection",
                     "folder_plus",
                     Color32::from_rgb(56, 56, 62),
+                    &t,
                 ) {
                     self.show_new_collection_modal = true;
                 }
@@ -2365,13 +2360,14 @@ impl SFXCraftApp {
     }
 
     fn render_sound_table_view(&mut self, ui: &mut Ui, now: f64) {
+        let t = self.tokens();
         let filtered = self.filtered_sounds();
 
         // Breadcrumb + Result count + Quick actions bar
         ui.horizontal(|ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("Home").color(TEXT_SECONDARY).size(FONT_H2))
+                    egui::Button::new(RichText::new("Home").color(t.text_secondary).size(FONT_H2))
                         .frame(false),
                 )
                 .clicked()
@@ -2405,14 +2401,16 @@ impl SFXCraftApp {
                 }
                 _ => String::new(),
             };
-            ui.label(RichText::new(crumb).color(TEXT_PRIMARY).size(FONT_H2));
+            ui.label(RichText::new(crumb).color(t.text_primary).size(FONT_H2));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add(
-                        egui::Button::new(RichText::new("🎲").size(FONT_H2).color(TEXT_SECONDARY))
-                            .fill(Color32::from_rgb(44, 44, 48))
-                            .rounding(Rounding::same(12.0)),
+                        egui::Button::new(
+                            RichText::new("🎲").size(FONT_H2).color(t.text_secondary),
+                        )
+                        .fill(t.bg_raised)
+                        .rounding(Rounding::same(12.0)),
                     )
                     .on_hover_text("Pick a random sound")
                     .clicked()
@@ -2426,20 +2424,21 @@ impl SFXCraftApp {
                 ui.label(
                     RichText::new(format!("{} results", filtered.len()))
                         .size(FONT_H2)
-                        .color(TEXT_SECONDARY),
+                        .color(t.text_secondary),
                 );
                 ui.add_space(6.0);
                 // 24x24 font size cycle: small -> medium -> large -> small.
                 let level = self.settings.file_list_font_size.min(2) as usize;
-                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(FL_TOPBAR_BTN), Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::splat(FL_TOPBAR_BTN), Sense::click());
                 let resp = resp.on_hover_text(format!(
                     "File list font size: {} (click to change)",
                     ["Small", "Medium", "Large"][level]
                 ));
                 let bg = if resp.hovered() {
-                    BG_CARD_HOVER
+                    t.bg_hover
                 } else {
-                    BG_CARD
+                    t.bg_surface
                 };
                 ui.painter().rect_filled(rect, Rounding::same(4.0), bg);
                 ui.painter().text(
@@ -2448,9 +2447,9 @@ impl SFXCraftApp {
                     "A",
                     FontId::proportional([10.0, 13.0, 16.0][level]),
                     if resp.hovered() {
-                        Color32::WHITE
+                        t.text_bright
                     } else {
-                        TEXT_SECONDARY
+                        t.text_secondary
                     },
                 );
                 if resp.clicked() {
@@ -2513,7 +2512,7 @@ impl SFXCraftApp {
                 let (hrect, _) =
                     ui.allocate_exact_size(Vec2::new(list_w, FL_HEADER_H), Sense::hover());
                 ui.painter()
-                    .rect_filled(hrect, Rounding::same(4.0), BG_CARD);
+                    .rect_filled(hrect, Rounding::same(4.0), t.bg_surface);
                 let mut x = hrect.left() + FL_ZONE_W;
                 let col_lefts: Vec<f32> = widths
                     .iter()
@@ -2536,11 +2535,11 @@ impl SFXCraftApp {
                     );
                     let active = sort.is_some() && sort == Some(sort_col);
                     let colour = if active {
-                        Color32::WHITE
+                        t.text_bright
                     } else if resp.hovered() {
-                        TEXT_SECONDARY
+                        t.text_secondary
                     } else {
-                        TEXT_MUTED
+                        t.text_muted
                     };
                     let arrow = if active {
                         if sort_asc {
@@ -2564,8 +2563,9 @@ impl SFXCraftApp {
                     // Thin divider, inset top and bottom, so sections read as separate.
                     ui.painter().vline(
                         r.right() - 0.5,
-                        (r.top() + FL_HEADER_DIVIDER_INSET)..=(r.bottom() - FL_HEADER_DIVIDER_INSET),
-                        Stroke::new(FL_HEADER_DIVIDER_W, BORDER_SUBTLE),
+                        (r.top() + FL_HEADER_DIVIDER_INSET)
+                            ..=(r.bottom() - FL_HEADER_DIVIDER_INSET),
+                        Stroke::new(FL_HEADER_DIVIDER_W, t.border),
                     );
 
                     // Drag the header body to reorder; a line marks the drop slot.
@@ -2590,16 +2590,12 @@ impl SFXCraftApp {
                                 };
                                 // Dim the dragged header and mark the slot with a line the
                                 // same inset as the dividers so it sits on top of one cleanly.
-                                ui.painter().rect_filled(
-                                    r,
-                                    Rounding::ZERO,
-                                    FL_DRAG_WASH,
-                                );
+                                ui.painter().rect_filled(r, Rounding::ZERO, FL_DRAG_WASH);
                                 ui.painter().vline(
                                     line_x,
                                     (hrect.top() + FL_HEADER_DIVIDER_INSET)
                                         ..=(hrect.bottom() - FL_HEADER_DIVIDER_INSET),
-                                    Stroke::new(FL_DRAG_MARKER_W, FL_SELECTED_BG),
+                                    Stroke::new(FL_DRAG_MARKER_W, t.accent),
                                 );
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                             }
@@ -2611,17 +2607,15 @@ impl SFXCraftApp {
                         Pos2::new(r.right() - 4.0, r.top()),
                         Vec2::new(FL_RESIZE_GRIP_W, FL_HEADER_H),
                     );
-                    let grip_resp = ui.interact(
-                        grip,
-                        ui.id().with(("fl_grip", col.label())),
-                        Sense::drag(),
-                    );
+                    let grip_resp =
+                        ui.interact(grip, ui.id().with(("fl_grip", col.label())), Sense::drag());
                     if grip_resp.hovered() || grip_resp.dragged() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
                         ui.painter().vline(
                             r.right() - 0.5,
-                            (r.top() + FL_HEADER_DIVIDER_INSET)..=(r.bottom() - FL_HEADER_DIVIDER_INSET),
-                            Stroke::new(FL_HEADER_DIVIDER_W, TEXT_SECONDARY),
+                            (r.top() + FL_HEADER_DIVIDER_INSET)
+                                ..=(r.bottom() - FL_HEADER_DIVIDER_INSET),
+                            Stroke::new(FL_HEADER_DIVIDER_W, t.text_secondary),
                         );
                     }
                     if grip_resp.dragged() {
@@ -2632,7 +2626,7 @@ impl SFXCraftApp {
                     }
 
                     resp.context_menu(|ui| {
-                        Self::menu_item_visuals(ui);
+                        Self::menu_item_visuals(ui, &t);
                         ui.set_min_width(200.0);
                         for c in FileColumn::ALL {
                             let mut on = shown_now.has(c);
@@ -2672,22 +2666,25 @@ impl SFXCraftApp {
                             };
                             let painter = ui.painter();
                             if selected {
-                                painter.rect_filled(rect, rounding, FL_SELECTED_BG);
+                                painter.rect_filled(rect, rounding, t.row_selected_bg);
+                                if let Some(bar_col) = t.row_selected_accent_bar {
+                                    let bar = Rect::from_min_max(
+                                        rect.min,
+                                        Pos2::new(rect.left() + 2.0, rect.max.y),
+                                    );
+                                    painter.rect_filled(bar, Rounding::ZERO, bar_col);
+                                }
                             } else if hovered {
-                                painter.rect_filled(
-                                    rect,
-                                    rounding,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-                                );
+                                painter.rect_filled(rect, rounding, t.row_hover_bg);
                             }
                             let text_col = if selected {
-                                Color32::WHITE
+                                t.row_selected_fg
                             } else if hovered {
-                                TEXT_SECONDARY
+                                t.text_primary
                             } else {
-                                Color32::from_rgba_unmultiplied(255, 255, 255, 153)
+                                t.text_secondary
                             };
-                            let grid_col = Color32::from_rgba_unmultiplied(255, 255, 255, 51);
+                            let grid_col = t.grid_line;
 
                             // Star zone (18..48) and menu zone (0..18).
                             let menu_rect =
@@ -2709,7 +2706,7 @@ impl SFXCraftApp {
                             let painter = ui.painter();
                             if hovered || selected || menu_resp.has_focus() {
                                 let dot = if menu_resp.hovered() {
-                                    Color32::WHITE
+                                    t.text_bright
                                 } else {
                                     text_col
                                 };
@@ -2728,9 +2725,9 @@ impl SFXCraftApp {
                                     if starred { "★" } else { "☆" },
                                     FontId::proportional(font_px + 2.0),
                                     if starred {
-                                        Color32::from_rgb(245, 210, 80)
+                                        t.star_active
                                     } else if star_resp.hovered() {
-                                        Color32::WHITE
+                                        t.text_bright
                                     } else {
                                         text_col
                                     },
@@ -2803,12 +2800,12 @@ impl SFXCraftApp {
                                     .show(&ctx, |ui| {
                                         Frame::menu(ui.style()).show(ui, |ui| {
                                             ui.set_min_width(220.0);
-                                            chosen =
-                                                Self::row_menu(
+                                            chosen = Self::row_menu(
                                                 ui,
                                                 starred,
                                                 s.file_path.is_some(),
                                                 s.is_local_disk && s.file_path.is_some(),
+                                                &t,
                                             );
                                         });
                                     });
@@ -2856,11 +2853,17 @@ impl SFXCraftApp {
 
     /// Row context menu. The reference lists 22 actions; the ones that need cloud, upload,
     /// metadata editing or Strata features have no SFXCraft equivalent and stay disabled.
-    fn row_menu(ui: &mut Ui, starred: bool, has_file: bool, renamable: bool) -> Option<RowAction> {
-        Self::menu_item_visuals(ui);
+    fn row_menu(
+        ui: &mut Ui,
+        starred: bool,
+        has_file: bool,
+        renamable: bool,
+        t: &UiTokens,
+    ) -> Option<RowAction> {
+        Self::menu_item_visuals(ui, t);
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_rgb(43, 43, 43);
-        ui.visuals_mut().widgets.hovered.bg_fill = Color32::from_rgb(43, 43, 43);
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = t.bg_menu_hover;
+        ui.visuals_mut().widgets.hovered.bg_fill = t.bg_menu_hover;
         ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
         let mut chosen = None;
         let mut item = |ui: &mut Ui, label: &str, shortcut: &str, enabled: bool, act: RowAction| {
@@ -3018,6 +3021,7 @@ impl SFXCraftApp {
     }
 
     fn render_rename_dialog(&mut self, ctx: &egui::Context, now: f64) {
+        let t = self.tokens();
         let Some((id, mut text, mut err)) = self.rename_dialog.clone() else {
             return;
         };
@@ -3037,14 +3041,14 @@ impl SFXCraftApp {
                     apply = true;
                 }
                 if let Some(e) = &err {
-                    ui.label(RichText::new(e).color(TEXT_ALERT));
+                    ui.label(RichText::new(e).color(t.text_alert));
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("Rename").color(Color32::WHITE))
-                                .fill(ACCENT_BLUE),
+                            egui::Button::new(RichText::new("Rename").color(t.on_accent))
+                                .fill(t.accent),
                         )
                         .clicked()
                     {
@@ -3178,6 +3182,7 @@ impl SFXCraftApp {
         if canvas_h < 20.0 {
             ui.add_space(canvas_h);
         } else {
+            let t = self.tokens();
             // Interactive Waveform + Spectrogram Canvas
             let (rect, response) = ui.allocate_exact_size(
                 Vec2::new(ui.available_width(), canvas_h),
@@ -3186,12 +3191,8 @@ impl SFXCraftApp {
             let painter = ui.painter_at(rect);
 
             // Background
-            painter.rect_filled(rect, 4.0, Color32::from_rgb(15, 16, 19));
-            painter.rect_stroke(
-                rect,
-                4.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(38, 40, 46)),
-            );
+            painter.rect_filled(rect, 4.0, t.wave_bg);
+            painter.rect_stroke(rect, 4.0, Stroke::new(1.0_f32, t.wave_border));
 
             // Spectrogram overlay (behind waveform)
             if self.settings.show_spectrogram {
@@ -3208,10 +3209,20 @@ impl SFXCraftApp {
                                     Pos2::new(rect.left() + c as f32 * cw, y_bot - bh),
                                     Pos2::new(rect.left() + (c + 1) as f32 * cw + 0.5, y_bot + 0.5),
                                 );
-                                let r = (energy * 180.0) as u8;
-                                let g = (energy * 95.0) as u8;
-                                let bl = (80.0 + energy * 165.0).min(255.0) as u8;
-                                let a = (energy * 110.0) as u8;
+                                let (r, g, bl) = if t.spectrogram_warm {
+                                    (
+                                        (120.0 + energy * 135.0).min(255.0) as u8,
+                                        (45.0 + energy * 115.0).min(255.0) as u8,
+                                        (24.0 + energy * 50.0).min(255.0) as u8,
+                                    )
+                                } else {
+                                    (
+                                        (energy * 180.0) as u8,
+                                        (energy * 95.0) as u8,
+                                        (80.0 + energy * 165.0).min(255.0) as u8,
+                                    )
+                                };
+                                let a = (energy * 95.0) as u8;
                                 painter.rect_filled(
                                     cell,
                                     0.0,
@@ -3230,7 +3241,7 @@ impl SFXCraftApp {
                     Pos2::new(rect.left(), mid_y),
                     Pos2::new(rect.right(), mid_y),
                 ],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                Stroke::new(1.0_f32, t.wave_zero_line),
             );
 
             // Waveform bars
@@ -3246,9 +3257,9 @@ impl SFXCraftApp {
                         let y0 = mid_y - mx * half_h;
                         let y1 = mid_y - mn * half_h;
                         let col = if in_sel {
-                            Color32::from_rgb(104, 186, 255)
+                            t.wave_bar_active
                         } else {
-                            Color32::from_rgb(70, 82, 98)
+                            t.wave_bar
                         };
                         painter.line_segment(
                             [Pos2::new(x, y0), Pos2::new(x, y1.max(y0 + 1.0))],
@@ -3261,10 +3272,7 @@ impl SFXCraftApp {
                         let tx = rect.left() + wf.first_transient_norm * rect.width();
                         painter.line_segment(
                             [Pos2::new(tx, rect.top()), Pos2::new(tx, rect.bottom())],
-                            Stroke::new(
-                                1.0_f32,
-                                Color32::from_rgba_unmultiplied(255, 195, 65, 130),
-                            ),
+                            Stroke::new(1.0_f32, t.wave_transient),
                         );
                     }
                 }
@@ -3276,18 +3284,14 @@ impl SFXCraftApp {
                 let sx1 = rect.left() + self.sel_end_norm * rect.width();
                 let sel_rect =
                     Rect::from_min_max(Pos2::new(sx0, rect.top()), Pos2::new(sx1, rect.bottom()));
-                painter.rect_filled(
-                    sel_rect,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(10, 132, 255, 36),
-                );
+                painter.rect_filled(sel_rect, 0.0, t.wave_selection_fill);
                 painter.line_segment(
                     [Pos2::new(sx0, rect.top()), Pos2::new(sx0, rect.bottom())],
-                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, t.accent),
                 );
                 painter.line_segment(
                     [Pos2::new(sx1, rect.top()), Pos2::new(sx1, rect.bottom())],
-                    Stroke::new(2.0_f32, ACCENT_BLUE),
+                    Stroke::new(2.0_f32, t.accent),
                 );
             }
 
@@ -3295,7 +3299,7 @@ impl SFXCraftApp {
             let px = rect.left() + self.audio.current_playhead_norm.clamp(0.0, 1.0) * rect.width();
             painter.line_segment(
                 [Pos2::new(px, rect.top()), Pos2::new(px, rect.bottom())],
-                Stroke::new(1.8_f32, Color32::WHITE),
+                Stroke::new(1.8_f32, t.wave_playhead),
             );
 
             // Waveform mouse interaction: click to seek, drag to select region, double-click to clear trim
@@ -3348,6 +3352,7 @@ impl SFXCraftApp {
     /// waveformControlsBar: info labels, channel selector, display toggles
     /// (audioEditorView.py:2266-2438). Height 24, margins (16,0,16,0), spacing 6.
     fn render_info_strip(&mut self, ui: &mut Ui, item: &SoundItem) {
+        let t = self.tokens();
         let (rect, _) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), INFO_STRIP_H),
             Sense::hover(),
@@ -3371,15 +3376,15 @@ impl SFXCraftApp {
             RichText::new(format_clock(play_t))
                 .size(FONT_BODY)
                 .monospace()
-                .color(Color32::WHITE),
+                .color(t.text_bright),
         );
         let (dur_text, dur_col) = if has_sel {
             (
                 format_clock((self.sel_end_norm - self.sel_start_norm) * dur),
-                ACCENT_BLUE,
+                t.accent,
             )
         } else {
-            (format_clock(dur), TEXT_SECONDARY)
+            (format_clock(dur), t.text_secondary)
         };
         ui.label(
             RichText::new(dur_text)
@@ -3394,13 +3399,13 @@ impl SFXCraftApp {
                 item.bit_depth
             ))
             .size(FONT_SMALL)
-            .color(TEXT_MUTED),
+            .color(t.text_muted),
         );
         ui.add(
             egui::Label::new(
                 RichText::new(&item.name)
                     .size(FONT_BODY)
-                    .color(TEXT_PRIMARY),
+                    .color(t.text_primary),
             )
             .truncate(),
         );
@@ -3408,7 +3413,7 @@ impl SFXCraftApp {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let compact_tip = "Toggle compact waveform";
             let mut compact = self.player_compact;
-            if strip_toggle(ui, StripIcon::Compact, &mut compact, compact_tip) {
+            if strip_toggle(ui, StripIcon::Compact, &mut compact, compact_tip, &t) {
                 self.player_compact = compact;
             }
             strip_toggle(
@@ -3416,12 +3421,14 @@ impl SFXCraftApp {
                 StripIcon::Waveform,
                 &mut self.settings.show_waveform,
                 "Show waveform",
+                &t,
             );
             strip_toggle(
                 ui,
                 StripIcon::Spectrogram,
                 &mut self.settings.show_spectrogram,
                 "Show spectrogram",
+                &t,
             );
             if self.settings.show_channel_selector {
                 ui.add_space(8.0);
@@ -3436,13 +3443,13 @@ impl SFXCraftApp {
                     let text = RichText::new(mode.label())
                         .size(FONT_SMALL)
                         .color(if active {
-                            Color32::WHITE
+                            t.on_accent
                         } else {
-                            TEXT_SECONDARY
+                            t.text_secondary
                         });
                     let btn = egui::Button::new(text)
-                        .fill(if active { ACCENT_BLUE } else { OVERLAY_12 })
-                        .rounding(Rounding::same(8.0))
+                        .fill(if active { t.accent } else { t.bg_raised })
+                        .rounding(Rounding::same(6.0))
                         .min_size(Vec2::new(0.0, 16.0));
                     if ui.add(btn).clicked() {
                         self.channel_mode = mode;
@@ -3455,6 +3462,7 @@ impl SFXCraftApp {
 
     /// audioPlayerControlBar: left | centre | right (audioEditorView.py:3796-3893).
     fn render_transport_bar(&mut self, ui: &mut Ui, item: &SoundItem, now: f64) {
+        let t = self.tokens();
         let (bar, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), PLAYBAR_H), Sense::hover());
         let inner = bar.shrink2(Vec2::new(16.0, 2.0));
@@ -3476,6 +3484,7 @@ impl SFXCraftApp {
             PlayIcon::Rewind,
             ButtonStyle::Bare,
             "Rewind",
+            &t,
         )
         .clicked()
         {
@@ -3495,21 +3504,22 @@ impl SFXCraftApp {
             play_icon,
             ButtonStyle::Round,
             "Play / Pause",
+            &t,
         );
         if self.settings.loop_playback {
             let badge = Rect::from_min_size(
                 play.rect.right_bottom() - Vec2::splat(8.0),
                 Vec2::splat(8.0),
             );
-            paint_loop_badge(c.painter(), badge);
+            paint_loop_badge(c.painter(), badge, &t);
         }
         if play.clicked() {
             self.toggle_play_pause();
         }
         play.context_menu(|ui| {
-            Self::menu_item_visuals(ui);
-            Self::menu_checkbox(ui, &mut self.settings.loop_playback, "Loop");
-            Self::menu_checkbox(ui, &mut self.reverse_playback, "Reverse");
+            Self::menu_item_visuals(ui, &t);
+            Self::menu_checkbox(ui, &mut self.settings.loop_playback, "Loop", &t);
+            Self::menu_checkbox(ui, &mut self.reverse_playback, "Reverse", &t);
         });
         let opts = icon_button(
             &mut c,
@@ -3517,6 +3527,7 @@ impl SFXCraftApp {
             PlayIcon::Options,
             ButtonStyle::Bare,
             "Options",
+            &t,
         );
         let opts_id = Id::new("player_options_popup");
         if opts.clicked() {
@@ -3530,20 +3541,20 @@ impl SFXCraftApp {
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
                 ui.set_min_width(160.0);
-                Self::menu_item_visuals(ui);
-                Self::menu_checkbox(ui, &mut self.settings.loop_playback, "Loop");
-                Self::menu_checkbox(ui, &mut self.reverse_playback, "Reverse");
+                Self::menu_item_visuals(ui, &t);
+                Self::menu_checkbox(ui, &mut self.settings.loop_playback, "Loop", &t);
+                Self::menu_checkbox(ui, &mut self.reverse_playback, "Reverse", &t);
                 ui.separator();
                 if ui.button("Export WAV").clicked() {
                     self.export_active_sound(now);
                     ui.memory_mut(|m| m.close_popup());
                 }
                 ui.menu_button("Add to collection", |ui| {
-                    Self::menu_item_visuals(ui);
+                    Self::menu_item_visuals(ui, &t);
                     let mut changed = false;
                     for col in &mut self.collections {
                         let mut checked = col.sound_ids.contains(&item.id);
-                        if Self::menu_checkbox(ui, &mut checked, &col.name).changed() {
+                        if Self::menu_checkbox(ui, &mut checked, &col.name, &t).changed() {
                             if checked {
                                 col.sound_ids.push(item.id.clone());
                             } else {
@@ -3572,18 +3583,23 @@ impl SFXCraftApp {
             PlayIcon::FindSimilar,
             ButtonStyle::Disabled,
             "Find Similar (not available yet)",
+            &t,
         );
         l.label(
             RichText::new("Pitch")
                 .size(FONT_SMALL)
-                .color(TEXT_SECONDARY),
+                .color(t.text_secondary),
         );
         l.add(
             egui::Slider::new(&mut self.pitch_semitones, -24.0..=24.0)
                 .fixed_decimals(1)
                 .suffix(" st"),
         );
-        l.label(RichText::new("Gain").size(FONT_SMALL).color(TEXT_SECONDARY));
+        l.label(
+            RichText::new("Gain")
+                .size(FONT_SMALL)
+                .color(t.text_secondary),
+        );
         l.add(
             egui::Slider::new(&mut self.gain_db, -24.0..=12.0)
                 .fixed_decimals(1)
@@ -3603,6 +3619,7 @@ impl SFXCraftApp {
             PlayIcon::CloudBridge,
             ButtonStyle::Disabled,
             "Cloud Bridge (not available yet)",
+            &t,
         );
         icon_button(
             &mut r,
@@ -3610,6 +3627,7 @@ impl SFXCraftApp {
             PlayIcon::ShapeIt,
             ButtonStyle::Disabled,
             "Shape it (EQ) Ctrl+Shift+2 (not available yet)",
+            &t,
         );
         icon_button(
             &mut r,
@@ -3617,20 +3635,22 @@ impl SFXCraftApp {
             PlayIcon::PlaceIt,
             ButtonStyle::Disabled,
             "Place it (Reverb) Ctrl+Shift+1 (not available yet)",
+            &t,
         );
     }
 
     fn render_settings_view(&mut self, ui: &mut Ui, section: SettingsSection, now: f64) {
+        let t = self.tokens();
         // Centered Settings layout matching reference/picture-2, 4, 10, 11
         ui.vertical_centered(|ui| {
             Frame::none()
-                .fill(Color32::from_rgb(44, 44, 48))
+                .fill(t.bg_raised)
                 .rounding(Rounding::same(14.0))
                 .inner_margin(Margin::symmetric(12.0, 5.0))
                 .show(ui, |ui| {
                     ui.set_width(240.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("🔍").color(TEXT_MUTED).size(FONT_BODY));
+                        ui.label(RichText::new("🔍").color(t.text_muted).size(FONT_BODY));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.settings_filter)
                                 .hint_text("Find")
@@ -3650,23 +3670,135 @@ impl SFXCraftApp {
             ui.vertical_centered(|ui| {
                 ui.set_max_width(max_w);
                 ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                    if show_all || section == SettingsSection::Appearance {
+                        settings_header(ui, "Appearance / Themes", &t);
+                        setting_row(ui, "Select Theme", &t, |ui| {
+                            let mut next_theme = self.settings.theme;
+                            egui::ComboBox::from_id_salt("theme_select_combo")
+                                .selected_text(self.settings.theme.label())
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for theme in AppTheme::ALL {
+                                        if ui
+                                            .selectable_label(
+                                                self.settings.theme == theme,
+                                                theme.label(),
+                                            )
+                                            .clicked()
+                                        {
+                                            next_theme = theme;
+                                        }
+                                    }
+                                });
+                            if next_theme != self.settings.theme {
+                                self.settings.theme = next_theme;
+                                apply_theme_visuals(ui.ctx(), next_theme);
+                                self.applied_theme = Some(next_theme);
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Theme palette", &t, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for (col, tip) in [
+                                    (t.bg_main, "Background"),
+                                    (t.bg_surface, "Surface"),
+                                    (t.bg_raised, "Raised"),
+                                    (t.row_selected_bg, "Selection"),
+                                    (t.accent, "Accent"),
+                                    (t.wave_bar_active, "Waveform"),
+                                ] {
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        Vec2::new(22.0, 16.0),
+                                        Sense::hover(),
+                                    );
+                                    ui.painter().rect_filled(r, Rounding::same(4.0), col);
+                                    ui.painter().rect_stroke(
+                                        r,
+                                        Rounding::same(4.0),
+                                        Stroke::new(1.0_f32, t.border),
+                                    );
+                                    resp.on_hover_text(tip);
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        setting_row(ui, "Collection artwork", &t, |ui| {
+                            let mut next_art = self.settings.collection_art_style;
+                            egui::ComboBox::from_id_salt("collection_art_combo")
+                                .selected_text(self.settings.collection_art_style.label())
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for style in CollectionArtStyle::ALL {
+                                        if ui
+                                            .selectable_label(
+                                                self.settings.collection_art_style == style,
+                                                style.label(),
+                                            )
+                                            .clicked()
+                                        {
+                                            next_art = style;
+                                        }
+                                    }
+                                });
+                            if next_art != self.settings.collection_art_style {
+                                self.settings.collection_art_style = next_art;
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Artwork preview", &t, |ui| {
+                            let art = self.settings.collection_art_style;
+                            let ctx = ui.ctx().clone();
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for seed in [
+                                    "UI & Menus",
+                                    "Fight & Combat",
+                                    "Magic & Fantasy",
+                                    "Sci-Fi & Tech",
+                                ] {
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                                    if let Some(tex) =
+                                        self.avatar_cache.get_or_load(&ctx, art, seed)
+                                    {
+                                        egui::Image::new(&tex)
+                                            .rounding(Rounding::same(6.0))
+                                            .paint_at(ui, r);
+                                    }
+                                    ui.painter().rect_stroke(
+                                        r,
+                                        Rounding::same(6.0),
+                                        Stroke::new(1.0_f32, t.border),
+                                    );
+                                    resp.on_hover_text(seed);
+                                }
+                            });
+                        });
+                        ui.add_space(18.0);
+                    }
+
                     if show_all || section == SettingsSection::AudioDevice {
-                        settings_header(ui, "Audio Device");
-                        setting_row(ui, "Audio backend", |ui| {
+                        settings_header(ui, "Audio Device", &t);
+                        setting_row(ui, "Audio backend", &t, |ui| {
                             ui.label(
                                 RichText::new(platform_audio_backend_name())
-                                    .color(ACCENT_BLUE)
+                                    .color(t.accent)
                                     .strong(),
                             );
                         });
-                        setting_row(ui, "Output device", |ui| {
+                        setting_row(ui, "Output device", &t, |ui| {
                             let devices = self.audio.devices.clone();
                             egui::ComboBox::from_id_salt("cpal_device_combo")
                                 .selected_text(&self.audio.device_name)
                                 .width(280.0)
                                 .show_ui(ui, |ui| {
                                     ui.visuals_mut().selection.stroke =
-                                        Stroke::new(1.0_f32, Color32::WHITE);
+                                        Stroke::new(1.0_f32, t.accent);
                                     for dev in devices {
                                         if ui
                                             .selectable_label(
@@ -3682,28 +3814,28 @@ impl SFXCraftApp {
                                     }
                                 });
                         });
-                        setting_row(ui, "Playback sample rate", |ui| {
-                            ui.label(RichText::new("Same as file").color(TEXT_PRIMARY));
+                        setting_row(ui, "Playback sample rate", &t, |ui| {
+                            ui.label(RichText::new("Same as file").color(t.text_primary));
                         });
                         ui.add_space(18.0);
                     }
 
                     if show_all || section == SettingsSection::Plugins {
-                        settings_header(ui, "Plugin Host (CLAP / VST3 / Audio Units)");
+                        settings_header(ui, "Plugin Host (CLAP / VST3 / Audio Units)", &t);
                         ui.label(
                             RichText::new(format!(
                                 "Discovered {} audio plugins in standard system paths.",
                                 self.audio.plugins.len()
                             ))
-                            .color(TEXT_SECONDARY),
+                            .color(t.text_secondary),
                         );
                         ui.add_space(6.0);
                         for plug in &mut self.audio.plugins {
                             ui.horizontal(|ui| {
-                                pill_toggle(ui, &mut plug.enabled);
+                                pill_toggle(ui, &mut plug.enabled, &t);
                                 ui.label(
                                     RichText::new(format!("[{}] {}", plug.format.label(), plug.name))
-                                        .color(TEXT_PRIMARY)
+                                        .color(t.text_primary)
                                         .size(FONT_BODY),
                                 );
                             });
@@ -3712,51 +3844,55 @@ impl SFXCraftApp {
                     }
 
                     if show_all || section == SettingsSection::Playback {
-                        settings_header(ui, "Audio Player");
-                        setting_row(ui, "Audio player toolbar position", |ui| {
-                            ui.label(RichText::new("Below waveform").color(TEXT_PRIMARY));
+                        settings_header(ui, "Audio Player", &t);
+                        setting_row(ui, "Audio player toolbar position", &t, |ui| {
+                            ui.label(RichText::new("Below waveform").color(t.text_primary));
                         });
-                        setting_row(ui, "Autoplay", |ui| {
-                            if pill_toggle(ui, &mut self.settings.autoplay) {
+                        setting_row(ui, "Autoplay", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.autoplay, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Start from first transient", |ui| {
-                            if pill_toggle(ui, &mut self.settings.start_from_first_transient) {
+                        setting_row(ui, "Start from first transient", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.start_from_first_transient, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Reset pitch slider on new file", |ui| {
-                            if pill_toggle(ui, &mut self.settings.reset_pitch_on_new_file) {
+                        setting_row(ui, "Reset pitch slider on new file", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.reset_pitch_on_new_file, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Auto expand to zero crossing", |ui| {
-                            if pill_toggle(ui, &mut self.settings.auto_expand_zero_crossing) {
+                        setting_row(ui, "Auto expand to zero crossing", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.auto_expand_zero_crossing, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Loop", |ui| {
-                            if pill_toggle(ui, &mut self.settings.loop_playback) {
+                        setting_row(ui, "Loop", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.loop_playback, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Start playing on click in waveform", |ui| {
-                            if pill_toggle(ui, &mut self.settings.start_playing_on_waveform_click) {
+                        setting_row(ui, "Start playing on click in waveform", &t, |ui| {
+                            if pill_toggle(
+                                ui,
+                                &mut self.settings.start_playing_on_waveform_click,
+                                &t,
+                            ) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Play from last playhead position", |ui| {
-                            if pill_toggle(ui, &mut self.settings.play_from_last_playhead) {
+                        setting_row(ui, "Play from last playhead position", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.play_from_last_playhead, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Autoplay next file", |ui| {
-                            if pill_toggle(ui, &mut self.settings.autoplay_next_file) {
+                        setting_row(ui, "Autoplay next file", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.autoplay_next_file, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Delay autoplay", |ui| {
+                        setting_row(ui, "Delay autoplay", &t, |ui| {
                             ui.add(
                                 egui::Slider::new(&mut self.settings.delay_autoplay_secs, 0.0..=2.0)
                                     .suffix("s")
@@ -3767,24 +3903,24 @@ impl SFXCraftApp {
                     }
 
                     if show_all || section == SettingsSection::Waveform {
-                        settings_header(ui, "Waveform");
-                        setting_row(ui, "Show waveform", |ui| {
-                            if pill_toggle(ui, &mut self.settings.show_waveform) {
+                        settings_header(ui, "Waveform", &t);
+                        setting_row(ui, "Show waveform", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.show_waveform, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Show spectrogram", |ui| {
-                            if pill_toggle(ui, &mut self.settings.show_spectrogram) {
+                        setting_row(ui, "Show spectrogram", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.show_spectrogram, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Show channel selector", |ui| {
-                            if pill_toggle(ui, &mut self.settings.show_channel_selector) {
+                        setting_row(ui, "Show channel selector", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.show_channel_selector, &t) {
                                 self.save_state();
                             }
                         });
-                        setting_row(ui, "Reset channel selector on new file", |ui| {
-                            if pill_toggle(ui, &mut self.settings.reset_channel_on_new_file) {
+                        setting_row(ui, "Reset channel selector on new file", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.reset_channel_on_new_file, &t) {
                                 self.save_state();
                             }
                         });
@@ -3792,8 +3928,8 @@ impl SFXCraftApp {
                     }
 
                     if show_all || section == SettingsSection::Export {
-                        settings_header(ui, "Export");
-                        setting_row(ui, "Gain adjustment", |ui| {
+                        settings_header(ui, "Export", &t);
+                        setting_row(ui, "Gain adjustment", &t, |ui| {
                             egui::ComboBox::from_id_salt("export_gain_combo")
                                 .selected_text(self.settings.export_gain_mode.label())
                                 .show_ui(ui, |ui| {
@@ -3811,38 +3947,38 @@ impl SFXCraftApp {
                                     }
                                 });
                         });
-                        setting_row(ui, "Prefix filename", |ui| {
-                            pill_toggle(ui, &mut self.settings.export_prefix_enabled);
+                        setting_row(ui, "Prefix filename", &t, |ui| {
+                            pill_toggle(ui, &mut self.settings.export_prefix_enabled, &t);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.settings.export_prefix)
                                     .desired_width(120.0),
                             );
                         });
-                        setting_row(ui, "Suffix filename", |ui| {
-                            pill_toggle(ui, &mut self.settings.export_suffix_enabled);
+                        setting_row(ui, "Suffix filename", &t, |ui| {
+                            pill_toggle(ui, &mut self.settings.export_suffix_enabled, &t);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.settings.export_suffix)
                                     .desired_width(120.0),
                             );
                         });
-                        setting_row(ui, "Replace spaces with underscore", |ui| {
-                            pill_toggle(ui, &mut self.settings.export_replace_spaces);
+                        setting_row(ui, "Replace spaces with underscore", &t, |ui| {
+                            pill_toggle(ui, &mut self.settings.export_replace_spaces, &t);
                         });
-                        setting_row(ui, "Force UCS naming on export", |ui| {
-                            pill_toggle(ui, &mut self.settings.force_ucs_naming);
+                        setting_row(ui, "Force UCS naming on export", &t, |ui| {
+                            pill_toggle(ui, &mut self.settings.force_ucs_naming, &t);
                         });
                         ui.add_space(18.0);
                     }
 
                     if show_all || section == SettingsSection::Columns {
-                        settings_header(ui, "Columns");
+                        settings_header(ui, "Columns", &t);
                         egui::Grid::new("columns_grid")
                             .num_columns(3)
                             .spacing([28.0, 10.0])
                             .show(ui, |ui| {
                                 for (i, col) in FileColumn::ALL.iter().enumerate() {
                                     let mut on = self.settings.columns.has(*col);
-                                    col_toggle(ui, col.label(), &mut on);
+                                    col_toggle(ui, col.label(), &mut on, &t);
                                     self.settings.columns.set(*col, on);
                                     if i % 3 == 2 {
                                         ui.end_row();
@@ -3850,7 +3986,7 @@ impl SFXCraftApp {
                                 }
                             });
                         ui.add_space(10.0);
-                        setting_row(ui, "File list font size", |ui| {
+                        setting_row(ui, "File list font size", &t, |ui| {
                             // Equal-size segments with centred text, so the active block's
                             // padding is identical whichever option is selected.
                             ui.spacing_mut().item_spacing.x = SEG_GAP;
@@ -3859,9 +3995,9 @@ impl SFXCraftApp {
                                 let (rect, resp) =
                                     ui.allocate_exact_size(Vec2::new(SEG_W, SEG_H), Sense::click());
                                 let fill = if active {
-                                    ACCENT_BLUE
+                                    t.accent
                                 } else if resp.hovered() {
-                                    BG_CARD_HOVER
+                                    t.bg_hover
                                 } else {
                                     Color32::TRANSPARENT
                                 };
@@ -3874,9 +4010,9 @@ impl SFXCraftApp {
                                     *label,
                                     FontId::proportional(FONT_BODY),
                                     if active {
-                                        Color32::WHITE
+                                        t.on_accent
                                     } else {
-                                        TEXT_SECONDARY
+                                        t.text_secondary
                                     },
                                 );
                                 if resp.clicked() {
@@ -3885,21 +4021,21 @@ impl SFXCraftApp {
                                 }
                             }
                         });
-                        setting_row(ui, "File list grid lines", |ui| {
-                            pill_toggle(ui, &mut self.settings.file_list_grid_lines);
+                        setting_row(ui, "File list grid lines", &t, |ui| {
+                            pill_toggle(ui, &mut self.settings.file_list_grid_lines, &t);
                         });
                         ui.add_space(18.0);
                     }
 
                     if show_all || section == SettingsSection::LocalDatabase {
-                        settings_header(ui, "Local Database");
+                        settings_header(ui, "Local Database", &t);
                         ui.label(
                             RichText::new(format!(
                                 "Indexed sounds: {} ({} local folders added)",
                                 self.sounds.len(),
                                 self.local_folders.len()
                             ))
-                            .color(TEXT_SECONDARY),
+                            .color(t.text_secondary),
                         );
                         if !self.removed_ids.is_empty()
                             && ui
@@ -3915,10 +4051,12 @@ impl SFXCraftApp {
                         ui.add_space(8.0);
                         if ui
                             .add(
-                                egui::Button::new(RichText::new("Add Local Folder").color(Color32::WHITE))
-                                    .fill(ACCENT_BLUE)
-                                    .rounding(Rounding::same(14.0))
-                                    .min_size(Vec2::new(160.0, 28.0)),
+                                egui::Button::new(
+                                    RichText::new("Add Local Folder").color(t.on_accent),
+                                )
+                                .fill(t.accent)
+                                .rounding(Rounding::same(14.0))
+                                .min_size(Vec2::new(160.0, 28.0)),
                             )
                             .clicked()
                         {
@@ -3928,13 +4066,13 @@ impl SFXCraftApp {
                     }
 
                     if show_all || section == SettingsSection::Ucs {
-                        settings_header(ui, "Universal Category System (UCS)");
+                        settings_header(ui, "Universal Category System (UCS)", &t);
                         ui.label(
                             RichText::new("SFXCraft supports UCS v8.2.1 category codes on built-in and exported files.")
-                                .color(TEXT_SECONDARY),
+                                .color(t.text_secondary),
                         );
-                        setting_row(ui, "Force UCS naming structure on export", |ui| {
-                            pill_toggle(ui, &mut self.settings.force_ucs_naming);
+                        setting_row(ui, "Force UCS naming structure on export", &t, |ui| {
+                            pill_toggle(ui, &mut self.settings.force_ucs_naming, &t);
                         });
                     }
                 });
@@ -3943,6 +4081,7 @@ impl SFXCraftApp {
     }
 
     fn render_new_collection_modal(&mut self, ctx: &egui::Context, now: f64) {
+        let t = self.tokens();
         let palette: [[u8; 3]; 6] = [
             [242, 128, 92],
             [78, 214, 102],
@@ -3969,7 +4108,7 @@ impl SFXCraftApp {
                             ui.painter().circle_stroke(
                                 r.center(),
                                 11.5,
-                                Stroke::new(2.0_f32, Color32::WHITE),
+                                Stroke::new(2.0_f32, t.text_bright),
                             );
                         }
                         if resp.clicked() {
@@ -3981,8 +4120,8 @@ impl SFXCraftApp {
                 ui.horizontal(|ui| {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("Create").color(Color32::WHITE))
-                                .fill(ACCENT_BLUE),
+                            egui::Button::new(RichText::new("Create").color(t.on_accent))
+                                .fill(t.accent),
                         )
                         .clicked()
                     {
@@ -4009,45 +4148,182 @@ impl SFXCraftApp {
     }
 }
 
-fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, dot: Option<Color32>) -> bool {
-    let desired = Vec2::new(ui.available_width(), 24.0);
-    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
-    if selected {
-        ui.painter().rect_filled(rect, 4.0, BG_PILL_ACTIVE);
-    } else if resp.hovered() {
-        ui.painter().rect_filled(
-            rect,
-            4.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-        );
-    }
-    let mut x = rect.left() + 8.0;
-    if let Some(c) = dot {
-        ui.painter()
-            .circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.5, c);
-        x += 16.0;
-    }
-    ui.painter().text(
-        Pos2::new(x, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.5),
-        if selected {
-            Color32::WHITE
-        } else {
-            TEXT_PRIMARY
-        },
-    );
+#[derive(Clone, Copy)]
+enum SidebarIcon {
+    None,
+    Dot(Color32),
+    Folder,
+    /// Expand progress `0.0` (`>`) to `1.0` (`v`), smoothly rotated.
+    Chevron(f32),
+}
+
+/// Crisp vector chevron matching `aw-chev` in the website, smoothly rotated from `>` (0.0) to `v` (1.0).
+fn paint_sidebar_chevron(p: &egui::Painter, c: Pos2, open_t: f32, col: Color32) {
+    let angle = open_t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    let (sin, cos) = angle.sin_cos();
+    let rot = |dx: f32, dy: f32| Pos2::new(c.x + dx * cos - dy * sin, c.y + dx * sin + dy * cos);
+    let st = Stroke::new(1.5_f32, col);
+    let a = rot(-1.8, -3.5);
+    let b = rot(1.8, 0.0);
+    let d = rot(-1.8, 3.5);
+    p.line_segment([a, b], st);
+    p.line_segment([b, d], st);
+}
+
+/// 14x24 clickable chevron aligned to the 24px sidebar row center-line.
+fn sidebar_chevron_button(ui: &mut Ui, open_t: f32, t: &UiTokens) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(14.0, 24.0), Sense::click());
+    let col = if resp.hovered() {
+        t.text_bright
+    } else {
+        t.text_muted
+    };
+    paint_sidebar_chevron(ui.painter(), rect.center(), open_t, col);
     resp.clicked()
 }
 
-fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool {
+/// Crisp vector folder silhouette matching the website's `Icon.astro` folder path.
+fn paint_folder_icon(p: &egui::Painter, center: Pos2, col: Color32) {
+    let x0 = center.x - 6.0;
+    let y0 = center.y - 4.5;
+    let pts = vec![
+        Pos2::new(x0, y0 + 1.5),
+        Pos2::new(x0 + 1.0, y0),
+        Pos2::new(x0 + 4.5, y0),
+        Pos2::new(x0 + 6.0, y0 + 1.8),
+        Pos2::new(x0 + 11.2, y0 + 1.8),
+        Pos2::new(x0 + 12.0, y0 + 2.8),
+        Pos2::new(x0 + 12.0, y0 + 8.5),
+        Pos2::new(x0 + 11.0, y0 + 9.5),
+        Pos2::new(x0 + 1.0, y0 + 9.5),
+        Pos2::new(x0, y0 + 8.5),
+    ];
+    p.add(Shape::closed_line(pts, Stroke::new(1.25_f32, col)));
+}
+
+/// Cleanly themed 14x14 rounded-square checkbox centered inside a 24px row slot.
+fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Response {
+    let (slot, resp) = ui.allocate_exact_size(Vec2::new(16.0, 24.0), Sense::click());
+    if resp.clicked() {
+        *checked = !*checked;
+    }
+    let rect = Rect::from_center_size(slot.center(), Vec2::splat(14.0));
+    let p = ui.painter();
+    let r = Rounding::same(3.0);
+    if *checked {
+        let fill = if resp.hovered() {
+            t.accent_hover
+        } else {
+            t.accent
+        };
+        p.rect_filled(rect, r, fill);
+        let c = rect.center();
+        let st = Stroke::new(1.7_f32, t.on_accent);
+        p.line_segment(
+            [
+                Pos2::new(c.x - 3.3, c.y + 0.2),
+                Pos2::new(c.x - 0.8, c.y + 2.8),
+            ],
+            st,
+        );
+        p.line_segment(
+            [
+                Pos2::new(c.x - 0.8, c.y + 2.8),
+                Pos2::new(c.x + 3.6, c.y - 2.4),
+            ],
+            st,
+        );
+    } else {
+        let fill = if resp.hovered() {
+            t.bg_hover
+        } else {
+            t.bg_raised
+        };
+        p.rect_filled(rect, r, fill);
+        let border = if resp.hovered() {
+            t.text_secondary
+        } else {
+            t.border_strong
+        };
+        p.rect_stroke(rect, r, Stroke::new(1.0_f32, border));
+    }
+    resp
+}
+
+fn sidebar_row(ui: &mut Ui, label: &str, selected: bool, icon: SidebarIcon, t: &UiTokens) -> bool {
+    let width = ui.available_width().max(24.0);
+    let desired = Vec2::new(width, 24.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+    if selected {
+        ui.painter().rect_filled(rect, 4.0, t.bg_pill_active);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 4.0, t.row_hover_bg);
+    }
+    let mut x = rect.left() + 8.0;
+    match icon {
+        SidebarIcon::None => {}
+        SidebarIcon::Dot(c) => {
+            ui.painter()
+                .circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.5, c);
+            x += 16.0;
+        }
+        SidebarIcon::Folder => {
+            let icon_col = if selected { t.accent } else { t.text_muted };
+            paint_folder_icon(ui.painter(), Pos2::new(x + 6.0, rect.center().y), icon_col);
+            x += 19.0;
+        }
+        SidebarIcon::Chevron(open_t) => {
+            let icon_col = if selected || resp.hovered() {
+                t.text_bright
+            } else {
+                t.text_muted
+            };
+            paint_sidebar_chevron(
+                ui.painter(),
+                Pos2::new(x + 4.0, rect.center().y),
+                open_t,
+                icon_col,
+            );
+            x += 16.0;
+        }
+    }
+    let text_col = if selected {
+        t.text_bright
+    } else {
+        t.text_primary
+    };
+    let max_text_w = (rect.right() - x - 8.0).max(10.0);
+    let font = FontId::proportional(12.5);
+    let full_w = ui.fonts(|f| {
+        f.layout_no_wrap(label.to_string(), font.clone(), text_col)
+            .size()
+            .x
+    });
+    let truncated = full_w > max_text_w + 0.5;
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), font, text_col);
+    job.wrap.max_width = max_text_w;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.wrap.overflow_character = Some('…');
+    let galley = ui.fonts(|f| f.layout_job(job));
+    let text_pos = Pos2::new(x, rect.center().y - galley.size().y / 2.0);
+    ui.painter()
+        .with_clip_rect(rect)
+        .galley(text_pos, galley, text_col);
+    let clicked = resp.clicked();
+    if truncated {
+        resp.on_hover_text(label);
+    }
+    clicked
+}
+
+fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32, t: &UiTokens) -> bool {
     let size = Vec2::new(168.0, 196.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let bg = if resp.hovered() {
-        BG_CARD_HOVER
+        t.bg_hover
     } else {
-        BG_CARD
+        t.bg_surface
     };
     let p = ui.painter();
     p.rect_filled(rect, 8.0, bg);
@@ -4182,12 +4458,17 @@ fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32) -> bool
         egui::Align2::LEFT_CENTER,
         title,
         FontId::proportional(13.0),
-        TEXT_PRIMARY,
+        t.text_primary,
     );
     resp.clicked()
 }
 
-fn curated_card(ui: &mut Ui, c: &CuratedCollection) -> bool {
+fn curated_card(
+    ui: &mut Ui,
+    c: &CuratedCollection,
+    avatar: Option<&egui::TextureHandle>,
+    t: &UiTokens,
+) -> bool {
     let size = Vec2::new(164.0, 196.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
@@ -4195,73 +4476,28 @@ fn curated_card(ui: &mut Ui, c: &CuratedCollection) -> bool {
         rect,
         8.0,
         if resp.hovered() {
-            BG_CARD_HOVER
+            t.bg_hover
         } else {
-            BG_CARD
+            t.bg_surface
         },
     );
 
-    let center = Pos2::new(rect.center().x, rect.top() + 78.0);
-    let ca = Color32::from_rgb(c.color_a[0], c.color_a[1], c.color_a[2]);
-    let cb = Color32::from_rgb(c.color_b[0], c.color_b[1], c.color_b[2]);
-    p.circle_filled(center, 54.0, cb);
-    p.circle_filled(Pos2::new(center.x - 10.0, center.y - 12.0), 40.0, ca);
-    p.circle_stroke(
-        center,
-        54.0,
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
-    );
-
-    let stroke = Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 210));
-    match c.motif {
-        "waves" => {
-            for dy in [-8.0, 4.0, 16.0] {
-                p.line_segment(
-                    [
-                        Pos2::new(center.x - 22.0, center.y + dy),
-                        Pos2::new(center.x + 22.0, center.y + dy),
-                    ],
-                    stroke,
-                );
-            }
-        }
-        "slash" => {
-            p.line_segment(
-                [
-                    Pos2::new(center.x - 18.0, center.y + 18.0),
-                    Pos2::new(center.x + 18.0, center.y - 18.0),
-                ],
-                stroke,
-            );
-            p.line_segment(
-                [
-                    Pos2::new(center.x - 10.0, center.y - 10.0),
-                    Pos2::new(center.x + 14.0, center.y + 14.0),
-                ],
-                stroke,
-            );
-        }
-        "rings" => {
-            p.circle_stroke(center, 22.0, stroke);
-            p.circle_stroke(center, 11.0, stroke);
-        }
-        _ => {
-            for (dx, h) in [
-                (-14.0, 8.0),
-                (-7.0, 18.0),
-                (0.0, 24.0),
-                (7.0, 14.0),
-                (14.0, 9.0),
-            ] {
-                p.line_segment(
-                    [
-                        Pos2::new(center.x + dx, center.y - h),
-                        Pos2::new(center.x + dx, center.y + h),
-                    ],
-                    stroke,
-                );
-            }
-        }
+    let center = Pos2::new(rect.center().x, rect.top() + 80.0);
+    if let Some(tex) = avatar {
+        let art_rect = Rect::from_center_size(center, Vec2::splat(116.0));
+        egui::Image::new(tex)
+            .rounding(Rounding::same(12.0))
+            .paint_at(ui, art_rect);
+    } else {
+        let ca = Color32::from_rgb(c.color_a[0], c.color_a[1], c.color_a[2]);
+        let cb = Color32::from_rgb(c.color_b[0], c.color_b[1], c.color_b[2]);
+        p.circle_filled(center, 54.0, cb);
+        p.circle_filled(Pos2::new(center.x - 10.0, center.y - 12.0), 40.0, ca);
+        p.circle_stroke(
+            center,
+            54.0,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
+        );
     }
 
     p.text(
@@ -4269,12 +4505,19 @@ fn curated_card(ui: &mut Ui, c: &CuratedCollection) -> bool {
         egui::Align2::LEFT_CENTER,
         c.name,
         FontId::proportional(13.0),
-        TEXT_PRIMARY,
+        t.text_primary,
     );
     resp.clicked()
 }
 
-fn collection_sphere_card(ui: &mut Ui, name: &str, color: Color32, count: usize) -> bool {
+fn collection_sphere_card(
+    ui: &mut Ui,
+    name: &str,
+    color: Color32,
+    count: usize,
+    avatar: Option<&egui::TextureHandle>,
+    t: &UiTokens,
+) -> bool {
     let size = Vec2::new(168.0, 198.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let p = ui.painter();
@@ -4282,50 +4525,70 @@ fn collection_sphere_card(ui: &mut Ui, name: &str, color: Color32, count: usize)
         rect,
         8.0,
         if resp.hovered() {
-            BG_CARD_HOVER
+            t.bg_hover
         } else {
-            BG_CARD
+            t.bg_surface
         },
     );
 
     let center = Pos2::new(rect.center().x, rect.top() + 78.0);
-    p.circle_filled(center, 54.0, color);
-    p.circle_filled(
-        Pos2::new(center.x - 14.0, center.y - 14.0),
-        28.0,
-        Color32::from_rgba_unmultiplied(255, 255, 255, 48),
-    );
-    p.text(
-        Pos2::new(rect.left() + 14.0, rect.bottom() - 26.0),
-        egui::Align2::LEFT_CENTER,
-        name,
-        FontId::proportional(13.0),
-        TEXT_PRIMARY,
-    );
+    if let Some(tex) = avatar {
+        let art_rect = Rect::from_center_size(center, Vec2::splat(116.0));
+        egui::Image::new(tex)
+            .rounding(Rounding::same(12.0))
+            .paint_at(ui, art_rect);
+        let p = ui.painter();
+        p.circle_filled(
+            Pos2::new(rect.left() + 18.0, rect.bottom() - 26.0),
+            4.0,
+            color,
+        );
+        p.text(
+            Pos2::new(rect.left() + 28.0, rect.bottom() - 26.0),
+            egui::Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.0),
+            t.text_primary,
+        );
+    } else {
+        p.circle_filled(center, 54.0, color);
+        p.circle_filled(
+            Pos2::new(center.x - 14.0, center.y - 14.0),
+            28.0,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 48),
+        );
+        p.text(
+            Pos2::new(rect.left() + 14.0, rect.bottom() - 26.0),
+            egui::Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.0),
+            t.text_primary,
+        );
+    }
     p.text(
         Pos2::new(rect.left() + 14.0, rect.bottom() - 10.0),
         egui::Align2::LEFT_CENTER,
         format!("{} sounds", count),
         FontId::proportional(11.0),
-        TEXT_MUTED,
+        t.text_muted,
     );
     resp.clicked()
 }
 
-fn settings_header(ui: &mut Ui, title: &str) {
+fn settings_header(ui: &mut Ui, title: &str, t: &UiTokens) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).size(FONT_TITLE).color(TEXT_PRIMARY));
+        ui.label(RichText::new(title).size(FONT_TITLE).color(t.text_primary));
         let rect = ui.available_rect_before_wrap();
         let y = rect.center().y + 4.0;
         ui.painter().line_segment(
             [Pos2::new(rect.left() + 4.0, y), Pos2::new(rect.right(), y)],
-            Stroke::new(1.0_f32, ACCENT_BLUE),
+            Stroke::new(1.0_f32, t.accent),
         );
     });
     ui.add_space(10.0);
 }
 
-fn setting_row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
+fn setting_row(ui: &mut Ui, label: &str, t: &UiTokens, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             Vec2::new(260.0, 24.0),
@@ -4333,7 +4596,7 @@ fn setting_row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
             |ui| {
                 ui.set_min_width(260.0);
                 ui.set_max_width(260.0);
-                ui.label(RichText::new(label).size(FONT_H2).color(TEXT_SECONDARY));
+                ui.label(RichText::new(label).size(FONT_H2).color(t.text_secondary));
             },
         );
         control(ui);
@@ -4341,32 +4604,38 @@ fn setting_row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     ui.add_space(4.0);
 }
 
-fn pill_toggle(ui: &mut Ui, on: &mut bool) -> bool {
+fn pill_toggle(ui: &mut Ui, on: &mut bool, t: &UiTokens) -> bool {
     let desired = Vec2::new(34.0, 18.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.clicked() {
         *on = !*on;
     }
     let p = ui.painter();
-    let bg = if *on {
-        ACCENT_BLUE
-    } else {
-        Color32::from_rgb(72, 72, 78)
-    };
+    let bg = if *on { t.accent } else { t.toggle_off_bg };
     p.rect_filled(rect, Rounding::same(9.0), bg);
+    if !*on {
+        if let Some(border) = t.toggle_border {
+            p.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0_f32, border));
+        }
+    }
     let knob_x = if *on {
         rect.right() - 9.0
     } else {
         rect.left() + 9.0
     };
-    p.circle_filled(Pos2::new(knob_x, rect.center().y), 6.5, Color32::WHITE);
+    let knob_col = if *on {
+        t.toggle_on_knob
+    } else {
+        t.toggle_off_knob
+    };
+    p.circle_filled(Pos2::new(knob_x, rect.center().y), 6.5, knob_col);
     resp.clicked()
 }
 
-fn col_toggle(ui: &mut Ui, label: &str, val: &mut bool) {
+fn col_toggle(ui: &mut Ui, label: &str, val: &mut bool, t: &UiTokens) {
     ui.horizontal(|ui| {
-        pill_toggle(ui, val);
-        ui.label(RichText::new(label).size(FONT_H2).color(TEXT_PRIMARY));
+        pill_toggle(ui, val, t);
+        ui.label(RichText::new(label).size(FONT_H2).color(t.text_primary));
     });
 }
 
@@ -4444,6 +4713,7 @@ fn icon_button(
     icon: PlayIcon,
     style: ButtonStyle,
     tip: &str,
+    t: &UiTokens,
 ) -> egui::Response {
     let sense = if style == ButtonStyle::Disabled {
         Sense::hover()
@@ -4455,27 +4725,19 @@ fn icon_button(
     let p = ui.painter();
     match style {
         ButtonStyle::Round => {
-            let fill = if hovered {
-                Color32::from_rgba_premultiplied(51, 51, 51, 51)
-            } else {
-                OVERLAY_16
-            };
+            let fill = if hovered { t.bg_hover } else { t.bg_raised };
             p.circle_filled(rect.center(), size.x / 2.0, fill);
         }
         ButtonStyle::Disabled => {
-            let fill = if hovered {
-                Color32::from_rgba_premultiplied(51, 51, 51, 51)
-            } else {
-                OVERLAY_16
-            };
+            let fill = if hovered { t.bg_hover } else { t.bg_raised };
             p.rect_filled(rect, Rounding::same(RADIUS), fill);
         }
         ButtonStyle::Bare => {}
     }
     let col = match style {
-        ButtonStyle::Disabled => TEXT_MUTED,
-        _ if hovered || style == ButtonStyle::Round => Color32::WHITE,
-        _ => TEXT_PRIMARY,
+        ButtonStyle::Disabled => t.text_muted,
+        _ if hovered || style == ButtonStyle::Round => t.text_bright,
+        _ => t.text_primary,
     };
     paint_play_icon(p, rect.center(), icon, col);
     resp.on_hover_text(tip)
@@ -4549,9 +4811,9 @@ fn paint_play_icon(p: &egui::Painter, c: Pos2, icon: PlayIcon, col: Color32) {
 }
 
 /// loopModeIcon: 8x8 badge pinned to the play button's bottom-right (audioEditorView.py:4100-4108).
-fn paint_loop_badge(p: &egui::Painter, r: Rect) {
-    p.rect_filled(r, Rounding::same(2.0), Color32::from_rgb(100, 100, 100));
-    p.circle_stroke(r.center(), 2.0, Stroke::new(1.0_f32, Color32::WHITE));
+fn paint_loop_badge(p: &egui::Painter, r: Rect, t: &UiTokens) {
+    p.rect_filled(r, Rounding::same(2.0), t.accent);
+    p.circle_stroke(r.center(), 2.0, Stroke::new(1.0_f32, t.on_accent));
 }
 
 #[derive(Clone, Copy)]
@@ -4562,13 +4824,13 @@ enum StripIcon {
 }
 
 /// 16x16 toggle in the info strip; returns true when clicked.
-fn strip_toggle(ui: &mut Ui, icon: StripIcon, on: &mut bool, tip: &str) -> bool {
+fn strip_toggle(ui: &mut Ui, icon: StripIcon, on: &mut bool, tip: &str, t: &UiTokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, Rounding::same(RADIUS), OVERLAY_12);
+        p.rect_filled(rect, Rounding::same(RADIUS), t.overlay_hover);
     }
-    let col = if *on { ACCENT_BLUE } else { TEXT_SECONDARY };
+    let col = if *on { t.accent } else { t.text_secondary };
     let st = Stroke::new(1.2_f32, col);
     let c = rect.center();
     match icon {

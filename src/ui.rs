@@ -11,6 +11,7 @@ use std::path::PathBuf;
 mod avatars;
 mod indexer;
 mod tabs_bar;
+use tabs_bar::TabAction;
 mod theme;
 
 pub use theme::{apply_theme_visuals, UiTokens};
@@ -142,6 +143,8 @@ pub struct SFXCraftApp {
     pub player_drag_h: Option<f32>,
     pub show_new_collection_modal: bool,
     pub show_about_modal: bool,
+    pub show_shortcuts_modal: bool,
+    pub always_on_top: bool,
     pub new_collection_name: String,
     pub new_collection_color_idx: usize,
     pub status_toast: Option<(String, f64)>,
@@ -304,6 +307,8 @@ impl SFXCraftApp {
             player_drag_h: None,
             show_new_collection_modal: false,
             show_about_modal: false,
+            show_shortcuts_modal: false,
+            always_on_top: false,
             new_collection_name: String::new(),
             new_collection_color_idx: 0,
             status_toast: None,
@@ -425,18 +430,6 @@ impl SFXCraftApp {
         let tab = self.current_tab_mut();
         tab.view = view;
         tab.title = title.into();
-    }
-
-    pub fn open_new_tab(&mut self, view: ViewKind, title: impl Into<String>) {
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
-        self.tabs.push(BrowserTab {
-            id,
-            title: title.into(),
-            view,
-            search_query: String::new(),
-        });
-        self.active_tab = self.tabs.len() - 1;
     }
 
     pub fn select_sound(&mut self, sound_id: &str, trigger_autoplay: bool) {
@@ -906,6 +899,10 @@ impl SFXCraftApp {
             ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
         }
 
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::T))
+        {
+            self.toggle_always_on_top(ctx);
+        }
         self.handle_tab_shortcuts(ctx, now);
 
         // Keyboard shortcuts (when not typing in a text box)
@@ -1098,6 +1095,9 @@ impl SFXCraftApp {
         if self.show_about_modal {
             self.render_about_modal(ctx, now);
         }
+        if self.show_shortcuts_modal {
+            self.render_shortcuts_modal(ctx);
+        }
 
         self.render_index_indicator(ctx);
         self.render_rename_dialog(ctx, now);
@@ -1215,6 +1215,21 @@ impl SFXCraftApp {
                     .color(t.text_primary),
                 |ui| {
                     Self::menu_item_visuals(ui, &t);
+                    // Destructive sample edits arrive with the waveform editor (#16);
+                    // shown disabled like the reference with nothing editable.
+                    for (label, key) in [
+                        ("Reverse", "Ctrl+R"),
+                        ("Swap Stereo Channels", "Ctrl+I"),
+                        ("Normalize", "Ctrl+N"),
+                        ("MS Decode", "Ctrl+D"),
+                        ("To Stereo", "J"),
+                    ] {
+                        Self::menu_row(ui, label, key, false);
+                    }
+                    ui.add_enabled_ui(false, |ui| {
+                        ui.menu_button("To Mono", |_| {});
+                    });
+                    ui.separator();
                     if ui.button("Toggle Star on Selected (S)").clicked() {
                         ui.close_menu();
                         if let Some(id) = self.selected_sound_id.clone() {
@@ -1269,15 +1284,112 @@ impl SFXCraftApp {
                     .color(t.text_primary),
                 |ui| {
                     Self::menu_item_visuals(ui, &t);
+                    if Self::menu_row(ui, "Sounds", "", true) {
+                        ui.close_menu();
+                        self.navigate_current_tab(ViewKind::Home, "Home");
+                    }
                     if ui
                         .checkbox(&mut self.show_waveform_panel, "Show Waveform Player")
                         .clicked()
                     {
                         ui.close_menu();
                     }
-                    if ui.button("New Tab").clicked() {
+                    ui.separator();
+                    if Self::menu_row(ui, "Settings", "", true) {
                         ui.close_menu();
-                        self.open_new_tab(ViewKind::Home, "Home");
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Appearance),
+                            "Settings",
+                        );
+                    }
+                    ui.separator();
+                    ui.menu_button("Tabs", |ui| {
+                        Self::menu_item_visuals(ui, &t);
+                        let n = self.tabs.len();
+                        let active = self.active_tab.min(n - 1);
+                        if Self::menu_row(ui, "New Tab", "Ctrl+T", !self.tab_limit_reached()) {
+                            ui.close_menu();
+                            self.apply_tab_action(TabAction::AddRight(n - 1), now);
+                        }
+                        if Self::menu_row(ui, "Close Tab", "Ctrl+W", true) {
+                            ui.close_menu();
+                            self.apply_tab_action(TabAction::Close(active), now);
+                        }
+                        if Self::menu_row(ui, "Next Tab", "Ctrl+Tab", n > 1) {
+                            ui.close_menu();
+                            self.active_tab = (active + 1) % n;
+                        }
+                        if Self::menu_row(ui, "Previous Tab", "Ctrl+Shift+Tab", n > 1) {
+                            ui.close_menu();
+                            self.active_tab = (active + n - 1) % n;
+                        }
+                        ui.separator();
+                        for k in 0..n.min(9) {
+                            let label = format!("{}  {}", k + 1, self.tabs[k].title);
+                            if Self::menu_row(ui, &label, &format!("Ctrl+{}", k + 1), true) {
+                                ui.close_menu();
+                                self.active_tab = k;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.menu_button("Appearance", |ui| {
+                        Self::menu_item_visuals(ui, &t);
+                        for theme in AppTheme::ALL {
+                            let on = self.settings.theme == theme;
+                            let label = if on {
+                                format!("\u{2713} {}", theme.label())
+                            } else {
+                                format!("    {}", theme.label())
+                            };
+                            if Self::menu_row(ui, &label, "", true) {
+                                ui.close_menu();
+                                self.settings.theme = theme;
+                                self.save_state();
+                            }
+                        }
+                        ui.separator();
+                        if Self::menu_row(ui, "Customize...", "", true) {
+                            ui.close_menu();
+                            self.navigate_current_tab(
+                                ViewKind::Settings(SettingsSection::Appearance),
+                                "Settings",
+                            );
+                        }
+                    });
+                    ui.separator();
+                    if Self::menu_row(ui, "Universal Category System Browser", "", true) {
+                        ui.close_menu();
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Ucs),
+                            "Settings",
+                        );
+                    }
+                    ui.separator();
+                    let aot = if self.always_on_top { "On" } else { "Off" };
+                    if Self::menu_row(ui, &format!("Always on Top | {aot}"), "Ctrl+Shift+T", true) {
+                        ui.close_menu();
+                        self.toggle_always_on_top(ui.ctx());
+                    }
+                },
+            );
+            ui.menu_button(
+                RichText::new("User")
+                    .size(FONT_MENU_BAR)
+                    .color(t.text_primary),
+                |ui| {
+                    Self::menu_item_visuals(ui, &t);
+                    if Self::menu_row(ui, "Settings", "", true) {
+                        ui.close_menu();
+                        self.navigate_current_tab(
+                            ViewKind::Settings(SettingsSection::Appearance),
+                            "Settings",
+                        );
+                    }
+                    ui.separator();
+                    if Self::menu_row(ui, "License Agreement", "", true) {
+                        ui.close_menu();
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(LICENSE_URL));
                     }
                 },
             );
@@ -1287,31 +1399,76 @@ impl SFXCraftApp {
                     .color(t.text_primary),
                 |ui| {
                     Self::menu_item_visuals(ui, &t);
-                    ui.label(
-                        "Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse",
-                    );
-                    ui.separator();
-                    if ui.button("Report a Problem").clicked() {
-                        ui.close_menu();
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(ISSUES_URL));
-                    }
-                    if ui.button("Support & Contact").clicked() {
+                    if Self::menu_row(ui, "Support & Contact", "", true) {
                         ui.close_menu();
                         ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORT_URL));
                     }
-                    if ui.button("Copy Diagnostics").clicked() {
+                    if Self::menu_row(ui, "Keyboard Shortcuts", "", true) {
+                        ui.close_menu();
+                        self.show_shortcuts_modal = true;
+                    }
+                    ui.separator();
+                    if Self::menu_row(ui, "Report a Problem", "", true) {
+                        ui.close_menu();
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(ISSUES_URL));
+                    }
+                    if Self::menu_row(ui, "Copy Diagnostics", "", true) {
                         ui.close_menu();
                         ui.ctx().copy_text(diagnostics_text());
                         self.set_toast("Diagnostics copied".to_string(), now);
                     }
                     ui.separator();
-                    if ui.button("About SFXCraft").clicked() {
+                    if Self::menu_row(ui, "About SFXCraft", "", true) {
                         ui.close_menu();
                         self.show_about_modal = true;
                     }
                 },
             );
         });
+    }
+
+    /// Full-width menu row with an optional right-aligned shortcut hint.
+    fn menu_row(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
+        let btn = egui::Button::new(label)
+            .shortcut_text(shortcut)
+            .min_size(Vec2::new(ui.available_width(), 22.0));
+        ui.add_enabled(enabled, btn).clicked()
+    }
+
+    fn toggle_always_on_top(&mut self, ctx: &egui::Context) {
+        self.always_on_top = !self.always_on_top;
+        let level = if self.always_on_top {
+            egui::WindowLevel::AlwaysOnTop
+        } else {
+            egui::WindowLevel::Normal
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+    }
+
+    fn render_shortcuts_modal(&mut self, ctx: &egui::Context) {
+        let t = self.tokens();
+        let mut open = true;
+        egui::Window::new("Keyboard Shortcuts")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(MODAL_W);
+                egui::Grid::new("shortcuts_grid")
+                    .num_columns(2)
+                    .spacing(Vec2::new(16.0, 4.0))
+                    .show(ui, |ui| {
+                        for (key, what) in SHORTCUTS {
+                            ui.label(RichText::new(*key).size(FONT_BODY).color(t.text_bright));
+                            ui.label(RichText::new(*what).size(FONT_BODY).color(t.text_primary));
+                            ui.end_row();
+                        }
+                    });
+            });
+        if !open {
+            self.show_shortcuts_modal = false;
+        }
     }
 
     fn render_search_and_tabs(&mut self, ui: &mut Ui, _now: f64) {
@@ -4521,6 +4678,27 @@ fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Respo
 
 /// Right-aligned modal action row: primary (accent) at the far right, secondary to its left.
 /// Returns `(primary_clicked, secondary_clicked)`.
+const LICENSE_URL: &str = "https://github.com/Juris-S/SFXCraft/blob/main/LICENSE";
+/// Keyboard Shortcuts modal rows: (keys, action).
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("Space", "Play / pause"),
+    ("Up / Down", "Browse sounds"),
+    ("S or F", "Star / flag selected"),
+    ("L", "Toggle loop"),
+    ("R", "Toggle reverse playback"),
+    ("1 - 5", "Play MIDI notes"),
+    ("Ctrl+F", "Focus search"),
+    ("Ctrl+E", "Rename selected"),
+    ("Ctrl+L", "Shuffle list"),
+    ("Ctrl+Shift+R", "Reveal in folder"),
+    ("Ctrl+Shift+F", "Browse folder"),
+    ("Backspace", "Remove selected"),
+    ("Ctrl+T / Ctrl+W", "New / close tab"),
+    ("Ctrl+Tab", "Next tab (Shift: previous)"),
+    ("Ctrl+1 - 9", "Choose tab"),
+    ("F5", "Reload tab"),
+    ("Ctrl+Shift+T", "Always on top"),
+];
 const ISSUES_URL: &str = "https://github.com/Juris-S/SFXCraft/issues/new/choose";
 const SUPPORT_URL: &str = "mailto:support@sfxcraft.co.uk";
 

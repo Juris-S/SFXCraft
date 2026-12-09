@@ -25,7 +25,13 @@ pub const TAB_CLOSE_BTN: f32 = 16.0; // hover remove button
 pub const TABS_MAX: usize = 12; // MaxTabs
 pub const TABS_STRIP_MAX_W: f32 = 700.0; // TABS_MAX_WIDTH
 pub const TABS_DROPDOWN_W: f32 = 180.0; // vertical tab list width
+pub const RADIUS_NONE: f32 = 0.0; // square (flat themes)
+pub const RADIUS_XS: f32 = 2.0; // waveform bars, badges, handles
+pub const RADIUS_SM: f32 = 3.0; // small hover chips, close buttons
 pub const RADIUS: f32 = 4.0; // standard radius
+pub const RADIUS_MD: f32 = 6.0; // cards, panels, popups
+pub const RADIUS_LG: f32 = 12.0; // modals, artwork, hero containers
+pub const RADIUS_PILL: f32 = 9.0; // toggle track (18px tall)
 pub const MODAL_W: f32 = 360.0; // modal content width
 pub const MODAL_BTN_W: f32 = 88.0; // modal action button min width
 pub const MODAL_BTN_H: f32 = 30.0; // modal action button height
@@ -834,9 +840,9 @@ impl SFXCraftApp {
         v.widgets.inactive.bg_stroke = Stroke::NONE;
         v.widgets.hovered.bg_stroke = Stroke::NONE;
         v.widgets.active.bg_stroke = Stroke::NONE;
-        v.widgets.inactive.rounding = Rounding::same(0.0);
-        v.widgets.hovered.rounding = Rounding::same(0.0);
-        v.widgets.active.rounding = Rounding::same(0.0);
+        v.widgets.inactive.rounding = Rounding::same(RADIUS_NONE);
+        v.widgets.hovered.rounding = Rounding::same(RADIUS_NONE);
+        v.widgets.active.rounding = Rounding::same(RADIUS_NONE);
     }
 
     /// Checkbox for menus: menu_item_visuals makes widget fills transparent, which hides the
@@ -1105,7 +1111,7 @@ impl SFXCraftApp {
                     .show(ctx, |ui| {
                         Frame::none()
                             .fill(t.bg_toast)
-                            .rounding(Rounding::same(6.0))
+                            .rounding(Rounding::same(RADIUS_MD))
                             .stroke(Stroke::new(1.0_f32, t.accent))
                             .inner_margin(Margin::symmetric(12.0, 7.0))
                             .show(ui, |ui| {
@@ -1321,7 +1327,7 @@ impl SFXCraftApp {
             let edit_id = Id::new("search_edit");
             let frame_ir = Frame::none()
                 .fill(Color32::WHITE)
-                .rounding(Rounding::same(4.0))
+                .rounding(Rounding::same(RADIUS))
                 .inner_margin(Margin {
                     left: 0.0,
                     right: 6.0,
@@ -1441,7 +1447,7 @@ impl SFXCraftApp {
                             if sr.hovered() && can_back {
                                 ui.painter().rect_filled(
                                     r,
-                                    Rounding::same(5.0),
+                                    Rounding::same(RADIUS_SM),
                                     Color32::from_rgba_unmultiplied(0, 0, 0, 13),
                                 );
                             }
@@ -1461,7 +1467,7 @@ impl SFXCraftApp {
                             if sr.hovered() && can_fwd {
                                 ui.painter().rect_filled(
                                     r,
-                                    Rounding::same(5.0),
+                                    Rounding::same(RADIUS_SM),
                                     Color32::from_rgba_unmultiplied(0, 0, 0, 13),
                                 );
                             }
@@ -1584,7 +1590,7 @@ impl SFXCraftApp {
                                             if index + 1 == suggestions.len() {
                                                 bottom_corners
                                             } else {
-                                                Rounding::same(2.0)
+                                                Rounding::same(RADIUS_XS)
                                             },
                                             Color32::from_rgb(235, 235, 235),
                                         );
@@ -1675,7 +1681,7 @@ impl SFXCraftApp {
                     let x = wf_start + i as f32 * pitch;
                     ui.painter().rect_filled(
                         Rect::from_min_size(Pos2::new(x, wf_c.y - h / 2.0), Vec2::new(bar_w, h)),
-                        Rounding::same(1.0),
+                        Rounding::same(RADIUS_XS),
                         wf_color,
                     );
                 }
@@ -1787,7 +1793,7 @@ impl SFXCraftApp {
         } else {
             t.bg_raised
         };
-        ui.painter().rect_filled(r, Rounding::same(5.0), bg);
+        ui.painter().rect_filled(r, Rounding::same(RADIUS_MD), bg);
         let (title_col, sub_col) = if active {
             (t.on_accent, t.on_accent_muted)
         } else if unavailable {
@@ -1801,7 +1807,8 @@ impl SFXCraftApp {
         match mode {
             SearchMode::NaturalLanguage => {
                 let b = Rect::from_min_size(content, Vec2::new(16.0, 11.0));
-                ui.painter().rect_filled(b, Rounding::same(3.0), title_col);
+                ui.painter()
+                    .rect_filled(b, Rounding::same(RADIUS_SM), title_col);
                 let tail = [
                     content + Vec2::new(4.0, 11.0),
                     content + Vec2::new(4.0, 16.0),
@@ -1898,7 +1905,7 @@ impl SFXCraftApp {
                     let pill_w = ui.available_width();
                     let (r, _) = ui.allocate_exact_size(Vec2::new(pill_w, 48.0), Sense::hover());
                     ui.painter()
-                        .rect_filled(r, Rounding::same(6.0), t.danger_bg);
+                        .rect_filled(r, Rounding::same(RADIUS_MD), t.danger_bg);
                     ui.painter().circle_filled(
                         r.left_center() + Vec2::new(12.0, 0.0),
                         3.0,
@@ -2604,7 +2611,7 @@ impl SFXCraftApp {
                             RichText::new("🎲").size(FONT_H2).color(t.text_secondary),
                         )
                         .fill(t.bg_raised)
-                        .rounding(Rounding::same(12.0)),
+                        .rounding(Rounding::same(RADIUS_LG)),
                     )
                     .on_hover_text("Pick a random sound")
                     .clicked()
@@ -2634,7 +2641,7 @@ impl SFXCraftApp {
                 } else {
                     t.bg_surface
                 };
-                ui.painter().rect_filled(rect, Rounding::same(4.0), bg);
+                ui.painter().rect_filled(rect, Rounding::same(RADIUS), bg);
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
@@ -2706,7 +2713,7 @@ impl SFXCraftApp {
                 let (hrect, _) =
                     ui.allocate_exact_size(Vec2::new(list_w, FL_HEADER_H), Sense::hover());
                 ui.painter()
-                    .rect_filled(hrect, Rounding::same(4.0), t.bg_surface);
+                    .rect_filled(hrect, Rounding::same(RADIUS), t.bg_surface);
                 let mut x = hrect.left() + FL_ZONE_W;
                 let col_lefts: Vec<f32> = widths
                     .iter()
@@ -3630,7 +3637,7 @@ impl SFXCraftApp {
                         });
                     let btn = egui::Button::new(text)
                         .fill(if active { t.accent } else { t.bg_raised })
-                        .rounding(Rounding::same(6.0))
+                        .rounding(Rounding::same(RADIUS_MD))
                         .min_size(Vec2::new(0.0, 16.0));
                     if ui.add(btn).clicked() {
                         self.channel_mode = mode;
@@ -3826,7 +3833,7 @@ impl SFXCraftApp {
         ui.vertical_centered(|ui| {
             Frame::none()
                 .fill(t.bg_raised)
-                .rounding(Rounding::same(14.0))
+                .rounding(Rounding::same(RADIUS_LG))
                 .inner_margin(Margin::symmetric(12.0, 5.0))
                 .show(ui, |ui| {
                     ui.set_width(240.0);
@@ -3895,10 +3902,10 @@ impl SFXCraftApp {
                                         Vec2::new(22.0, 16.0),
                                         Sense::hover(),
                                     );
-                                    ui.painter().rect_filled(r, Rounding::same(4.0), col);
+                                    ui.painter().rect_filled(r, Rounding::same(RADIUS), col);
                                     ui.painter().rect_stroke(
                                         r,
-                                        Rounding::same(4.0),
+                                        Rounding::same(RADIUS),
                                         Stroke::new(1.0_f32, t.border),
                                     );
                                     resp.on_hover_text(tip);
@@ -3948,12 +3955,12 @@ impl SFXCraftApp {
                                         self.avatar_cache.get_or_load(&ctx, art, seed)
                                     {
                                         egui::Image::new(&tex)
-                                            .rounding(Rounding::same(6.0))
+                                            .rounding(Rounding::same(RADIUS_MD))
                                             .paint_at(ui, r);
                                     }
                                     ui.painter().rect_stroke(
                                         r,
-                                        Rounding::same(6.0),
+                                        Rounding::same(RADIUS_MD),
                                         Stroke::new(1.0_f32, t.border),
                                     );
                                     resp.on_hover_text(seed);
@@ -4212,7 +4219,7 @@ impl SFXCraftApp {
                                 } else {
                                     Color32::TRANSPARENT
                                 };
-                                ui.painter().rect_filled(rect, Rounding::same(4.0), fill);
+                                ui.painter().rect_filled(rect, Rounding::same(RADIUS), fill);
                                 // egui centres on the font's line box, which sits ~1px low
                                 // for this font; nudge up so the glyphs look centred.
                                 ui.painter().text(
@@ -4471,7 +4478,7 @@ fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Respo
     }
     let rect = Rect::from_center_size(slot.center(), Vec2::splat(14.0));
     let p = ui.painter();
-    let r = Rounding::same(3.0);
+    let r = Rounding::same(RADIUS_SM);
     if *checked {
         let fill = if resp.hovered() {
             t.accent_hover
@@ -4812,7 +4819,7 @@ fn curated_card(
     if let Some(tex) = avatar {
         let art_rect = Rect::from_center_size(center, Vec2::splat(116.0));
         egui::Image::new(tex)
-            .rounding(Rounding::same(12.0))
+            .rounding(Rounding::same(RADIUS_LG))
             .paint_at(ui, art_rect);
     } else {
         let ca = Color32::from_rgb(c.color_a[0], c.color_a[1], c.color_a[2]);
@@ -4861,7 +4868,7 @@ fn collection_sphere_card(
     if let Some(tex) = avatar {
         let art_rect = Rect::from_center_size(center, Vec2::splat(116.0));
         egui::Image::new(tex)
-            .rounding(Rounding::same(12.0))
+            .rounding(Rounding::same(RADIUS_LG))
             .paint_at(ui, art_rect);
         let p = ui.painter();
         p.circle_filled(
@@ -4938,10 +4945,14 @@ fn pill_toggle(ui: &mut Ui, on: &mut bool, t: &UiTokens) -> bool {
     }
     let p = ui.painter();
     let bg = if *on { t.accent } else { t.toggle_off_bg };
-    p.rect_filled(rect, Rounding::same(9.0), bg);
+    p.rect_filled(rect, Rounding::same(RADIUS_PILL), bg);
     if !*on {
         if let Some(border) = t.toggle_border {
-            p.rect_stroke(rect, Rounding::same(9.0), Stroke::new(1.0_f32, border));
+            p.rect_stroke(
+                rect,
+                Rounding::same(RADIUS_PILL),
+                Stroke::new(1.0_f32, border),
+            );
         }
     }
     let knob_x = if *on {
@@ -5138,7 +5149,7 @@ fn paint_play_icon(p: &egui::Painter, c: Pos2, icon: PlayIcon, col: Color32) {
 
 /// loopModeIcon: 8x8 badge pinned to the play button's bottom-right (audioEditorView.py:4100-4108).
 fn paint_loop_badge(p: &egui::Painter, r: Rect, t: &UiTokens) {
-    p.rect_filled(r, Rounding::same(2.0), t.accent);
+    p.rect_filled(r, Rounding::same(RADIUS_XS), t.accent);
     p.circle_stroke(r.center(), 2.0, Stroke::new(1.0_f32, t.on_accent));
 }
 

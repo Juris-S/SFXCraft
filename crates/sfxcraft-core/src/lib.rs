@@ -174,6 +174,42 @@ pub enum SearchMode {
     Keywords,
 }
 
+/// How the left sidebar is displayed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SidebarMode {
+    /// Full sidebar: libraries, collections, history.
+    Main,
+    /// Top-level navigation rows only (no expandable trees).
+    NavOnly,
+    /// Narrow strip with compact icons.
+    Minimized,
+}
+
+impl SidebarMode {
+    pub const ALL: [SidebarMode; 3] = [
+        SidebarMode::Main,
+        SidebarMode::NavOnly,
+        SidebarMode::Minimized,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SidebarMode::Main => "Full",
+            SidebarMode::NavOnly => "Navigation only",
+            SidebarMode::Minimized => "Minimized",
+        }
+    }
+
+    /// Next mode in the cycle (wraps).
+    pub fn next(self) -> SidebarMode {
+        match self {
+            SidebarMode::Main => SidebarMode::NavOnly,
+            SidebarMode::NavOnly => SidebarMode::Minimized,
+            SidebarMode::Minimized => SidebarMode::Main,
+        }
+    }
+}
+
 /// Search-in scope from the advanced search popup, over the fields we actually hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SearchIn {
@@ -508,6 +544,7 @@ pub struct AppSettings {
     pub thesaurus: bool,
     pub search_in: SearchIn,
     pub restore_tabs: RestoreTabsMode,
+    pub sidebar_mode: SidebarMode,
 }
 
 impl Default for AppSettings {
@@ -549,6 +586,7 @@ impl Default for AppSettings {
             thesaurus: true, // checked by default per the toggles row
             search_in: SearchIn::AllColumns,
             restore_tabs: RestoreTabsMode::Ask,
+            sidebar_mode: SidebarMode::Main,
         }
     }
 }

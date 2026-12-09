@@ -165,9 +165,8 @@ pub enum PitchSliderMode {
     Percent,
 }
 
-/// Search modes of the advanced search popup; drives the bar placeholder. The
-/// distinction is ranking-side in the reference; locally all available modes run
-/// the same keyword match until the model milestone lands.
+/// Search modes of the advanced search popup; drives the bar placeholder.
+/// Locally all available modes run the same keyword match until the local model milestone lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SearchMode {
     NaturalLanguage,
@@ -312,7 +311,7 @@ impl FileColumn {
         FileColumn::UcsUserData,
     ];
 
-    /// Header text as stored in the reference model (the list upper-cases it for display).
+    /// Header text (the file list upper-cases it for display).
     pub fn label(self) -> &'static str {
         match self {
             FileColumn::Name => "Name",

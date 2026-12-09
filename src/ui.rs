@@ -1564,6 +1564,9 @@ impl SFXCraftApp {
                         if !query.trim().is_empty() {
                             let (r, sr) =
                                 ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::click());
+                            if sr.has_focus() {
+                                paint_focus_ring(ui, r.expand(2.0), RADIUS_PILL, &self.tokens());
+                            }
                             let bg_a = if sr.hovered() { 204 } else { 153 };
                             ui.painter().circle_filled(
                                 r.center(),
@@ -1600,6 +1603,9 @@ impl SFXCraftApp {
                                     Color32::from_rgba_unmultiplied(0, 0, 0, 13),
                                 );
                             }
+                            if sr.has_focus() {
+                                paint_focus_ring(ui, r, RADIUS_SM, &self.tokens());
+                            }
                             let col = self.nav_arrow_color(can_back);
                             Self::paint_nav_arrow(ui, r, true, col);
                             if sr.clicked() && can_back {
@@ -1618,6 +1624,9 @@ impl SFXCraftApp {
                                     Rounding::same(RADIUS_SM),
                                     Color32::from_rgba_unmultiplied(0, 0, 0, 13),
                                 );
+                            }
+                            if sr.has_focus() {
+                                paint_focus_ring(ui, r, RADIUS_SM, &self.tokens());
                             }
                             let col = self.nav_arrow_color(can_fwd);
                             Self::paint_nav_arrow(ui, r, false, col);
@@ -5050,6 +5059,9 @@ fn paint_sidebar_chevron(p: &egui::Painter, c: Pos2, open_t: f32, col: Color32) 
 /// 14x24 clickable chevron aligned to the 24px sidebar row center-line.
 fn sidebar_chevron_button(ui: &mut Ui, open_t: f32, t: &UiTokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(14.0, 24.0), Sense::click());
+    if resp.has_focus() {
+        paint_focus_ring(ui, rect, RADIUS_SM, t);
+    }
     let col = if resp.hovered() {
         t.text_bright
     } else {
@@ -5413,6 +5425,9 @@ fn sidebar_row_resp(
     } else if resp.hovered() {
         ui.painter().rect_filled(rect, RADIUS, t.row_hover_bg);
     }
+    if resp.has_focus() {
+        paint_focus_ring(ui, rect.shrink(1.0), RADIUS, t);
+    }
     let mut x = rect.left() + 8.0;
     match icon {
         SidebarIcon::None => {}
@@ -5500,6 +5515,9 @@ fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32, t: &UiT
     };
     let p = ui.painter();
     p.rect_filled(rect, 8.0, bg);
+    if resp.has_focus() {
+        paint_focus_ring(ui, rect.shrink(1.0), 8.0, t);
+    }
 
     let center = Pos2::new(rect.center().x, rect.top() + 78.0);
     if matches!(icon, "star" | "globe" | "wave_circle") {
@@ -6033,6 +6051,9 @@ fn pill_toggle(ui: &mut Ui, on: &mut bool, t: &UiTokens) -> bool {
     if resp.clicked() {
         *on = !*on;
     }
+    if resp.has_focus() {
+        paint_focus_ring(ui, rect.expand(1.0), RADIUS_PILL, t);
+    }
     let p = ui.painter();
     let bg = if *on { t.accent } else { t.toggle_off_bg };
     p.rect_filled(rect, Rounding::same(RADIUS_PILL), bg);
@@ -6230,6 +6251,9 @@ enum StripIcon {
 /// 16x16 toggle in the info strip; returns true when clicked.
 fn strip_toggle(ui: &mut Ui, icon: StripIcon, on: &mut bool, tip: &str, t: &UiTokens) -> bool {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+    if resp.has_focus() {
+        paint_focus_ring(ui, rect.expand(1.0), RADIUS, t);
+    }
     let p = ui.painter();
     if resp.hovered() {
         p.rect_filled(rect, Rounding::same(RADIUS), t.overlay_hover);

@@ -99,6 +99,8 @@ fn file_column_sort(col: FileColumn) -> Option<SortColumn> {
 pub const FONT_BODY: f32 = 12.0; // 12px global rule: body, labels, menu items
 pub const FONT_H2: f32 = 14.0; // 14px headers, alert rows
 pub const FONT_TITLE: f32 = 16.0; // 16px groupbox headings
+/// Sidebar panel widths for the minimized mode (include 10px side margins).
+const SIDEBAR_MINI_W: f32 = 52.0;
 pub const FONT_SMALL: f32 = 10.0; // 10px pills, small controls, section labels
 pub const FONT_MENU_BAR: f32 = 11.0; // QMenuBar font-size 11px
 
@@ -995,26 +997,43 @@ impl SFXCraftApp {
                 });
         }
 
-        // 4. Left Sidebar (250px)
-        egui::SidePanel::left("left_sidebar")
-            .resizable(true)
-            .default_width(250.0)
-            .min_width(200.0)
-            .max_width(340.0)
-            .frame(
-                Frame::none()
-                    .fill(t.bg_sidebar)
-                    .inner_margin(Margin::symmetric(10.0, 8.0))
-                    .stroke(Stroke::new(1.0_f32, t.border_sidebar)),
-            )
-            .show(ctx, |ui| {
-                let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
-                if in_settings {
-                    self.render_settings_sidebar(ui);
-                } else {
+        // 4. Left Sidebar (width depends on SidebarMode)
+        let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
+        let mode = self.settings.sidebar_mode;
+        let mut panel = egui::SidePanel::left("left_sidebar").frame(
+            Frame::none()
+                .fill(t.bg_sidebar)
+                .inner_margin(Margin::symmetric(10.0, 8.0))
+                .stroke(Stroke::new(1.0_f32, t.border_sidebar)),
+        );
+        panel = match mode {
+            SidebarMode::Minimized => panel.resizable(false).exact_width(SIDEBAR_MINI_W),
+            _ => panel
+                .resizable(true)
+                .default_width(250.0)
+                .min_width(200.0)
+                .max_width(340.0),
+        };
+        panel.show(ctx, |ui| {
+            if in_settings {
+                self.render_settings_sidebar(ui);
+                return;
+            }
+            match mode {
+                SidebarMode::Main => {
+                    self.render_sidebar_mode_toggle(ui, &t);
                     self.render_main_sidebar(ui, now);
                 }
-            });
+                SidebarMode::NavOnly => {
+                    self.render_sidebar_mode_toggle(ui, &t);
+                    self.render_nav_sidebar(ui, false);
+                }
+                SidebarMode::Minimized => {
+                    self.render_sidebar_mode_toggle(ui, &t);
+                    self.render_nav_sidebar(ui, true);
+                }
+            }
+        });
 
         // 5. Main Central Workspace
         egui::CentralPanel::default()
@@ -2262,6 +2281,99 @@ impl SFXCraftApp {
             commit_tag_draft(&mut self.exclude_words, &mut self.exclude_words_draft);
             commit_tag_draft(&mut self.match_exactly, &mut self.match_exactly_draft);
             self.advanced_search_open = false;
+        }
+    }
+
+    /// Cycles the sidebar through its four display modes.
+    fn render_sidebar_mode_toggle(&mut self, ui: &mut Ui, t: &UiTokens) {
+        let mode = self.settings.sidebar_mode;
+        let clicked = if mode == SidebarMode::Minimized {
+            // Too narrow for sidebar_row's label (it would truncate to an ellipsis): centre a glyph.
+            let (rect, resp) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(rect, RADIUS, t.row_hover_bg);
+            }
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "\u{2194}",
+                FontId::proportional(FONT_BODY),
+                t.text_primary,
+            );
+            resp.on_hover_text("Sidebar mode: Minimized").clicked()
+        } else {
+            sidebar_row(ui, mode.label(), false, SidebarIcon::None, t)
+        };
+        if clicked {
+            self.settings.sidebar_mode = mode.next();
+            self.save_state();
+        }
+        ui.add_space(6.0);
+    }
+
+    /// NavOnly / Minimized: top-level destinations, no expandable trees.
+    fn render_nav_sidebar(&mut self, ui: &mut Ui, compact: bool) {
+        let t = self.tokens();
+        let view = self.current_tab().view.clone();
+        let items: [(ViewKind, &str, &str, SidebarIcon); 4] = [
+            (ViewKind::Home, "Home", "H", SidebarIcon::None),
+            (ViewKind::AllLocal, "Local", "L", SidebarIcon::Folder),
+            (ViewKind::Starred, "Starred", "S", SidebarIcon::Star),
+            (
+                ViewKind::MyCollectionsGrid,
+                "My Collections",
+                "C",
+                SidebarIcon::Dot(t.accent),
+            ),
+        ];
+        for (kind, full, short, icon) in items {
+            let selected = view == kind;
+            let resp = if compact {
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+                if selected {
+                    ui.painter().rect_filled(rect, RADIUS, t.bg_pill_active);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, RADIUS, t.row_hover_bg);
+                }
+                let active = selected || resp.hovered();
+                let c = rect.center();
+                match icon {
+                    SidebarIcon::Star => paint_sidebar_star(
+                        ui.painter(),
+                        c,
+                        if active { t.text_bright } else { t.text_muted },
+                    ),
+                    SidebarIcon::Folder => paint_folder_icon(
+                        ui.painter(),
+                        c,
+                        if selected { t.accent } else { t.text_muted },
+                    ),
+                    SidebarIcon::Dot(col) => {
+                        ui.painter().circle_filled(c, 4.5, col);
+                    }
+                    _ => {
+                        ui.painter().text(
+                            c,
+                            egui::Align2::CENTER_CENTER,
+                            short,
+                            FontId::proportional(FONT_BODY),
+                            if selected {
+                                t.text_bright
+                            } else {
+                                t.text_primary
+                            },
+                        );
+                    }
+                }
+                resp.on_hover_text(full)
+            } else {
+                sidebar_row_resp(ui, full, selected, icon, &t)
+            };
+            if resp.clicked() {
+                self.navigate_current_tab(kind, full);
+            }
         }
     }
 

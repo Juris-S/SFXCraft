@@ -1,8 +1,7 @@
 name: CI
 
-# Private repo: minutes are billed (macOS x10, Windows x2). PR CI runs Linux only;
-# macOS/Windows builds happen in release.yml on v* tags. Merges to main are not
-# re-run because the PR run already covered that code.
+# PR CI runs Linux only (fast, cheap). macOS/Windows builds happen in release.yml on v* tags.
+# Merges to main are not re-run because the PR run already covered the code.
 on:
   pull_request:
   workflow_dispatch:
@@ -35,3 +34,11 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --target wasm32-unknown-unknown
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources

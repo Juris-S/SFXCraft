@@ -16,7 +16,7 @@ mod theme;
 
 pub use theme::{apply_theme_visuals, UiTokens};
 
-// Tabs bar metrics (tabsUI.py:33-47, 105).
+// Tabs bar metrics.
 pub const TAB_W: f32 = 142.0; // TAB_WIDTH
 pub const TAB_H: f32 = 32.0; // TabButton fixed height, TabsBackground fixed height
 pub const TAB_GAP: f32 = 4.0; // tabs row spacing
@@ -36,7 +36,7 @@ pub const RADIUS_PILL: f32 = 9.0; // toggle track (18px tall)
 pub const MODAL_W: f32 = 360.0; // modal content width
 pub const MODAL_BTN_W: f32 = 88.0; // modal action button min width
 pub const MODAL_BTN_H: f32 = 30.0; // modal action button height
-                                   // Player pane geometry (mainUI.py:434-543, audioEditorView.py:3796-3893).
+                                   // Player pane geometry.
 pub const PLAYER_COMPACT_H: f32 = 84.0;
 pub const PLAYER_NORMAL_H: f32 = 179.0;
 pub const PLAYER_NORMAL_MIN: f32 = 126.0; // drag below this snaps to compact
@@ -44,10 +44,8 @@ pub const PLAYER_MAX_H: f32 = 320.0;
 pub const PLAYBAR_H: f32 = 52.0;
 pub const INFO_STRIP_H: f32 = 24.0;
 
-// Spec typography scale. egui points are 1:1 with reference px: egui scales
-// points by pixels_per_point (OS dpi), the same factor Qt applies to QSS px
-// (styleSheetHardcodedModern.py:64), so the px values are used verbatim.
-/// File list geometry: menu zone 0..18, star zone 18..48 (fileListView.py:54-57).
+// Typography scale: egui scales points by pixels_per_point (OS DPI).
+/// File list geometry: menu zone 0..18, star zone 18..48.
 const FL_MENU_END: f32 = 18.0;
 const FL_STAR_START: f32 = 18.0;
 const FL_STAR_END: f32 = 48.0;
@@ -79,7 +77,6 @@ enum RowAction {
     Remove,
     Rename,
     Shuffle,
-    Unavailable,
 }
 
 fn x_end_of(lefts: &[f32], widths: &[f32]) -> f32 {
@@ -125,6 +122,8 @@ pub struct SFXCraftApp {
     pub expanded_packs: HashSet<String>,
     pub search_history: Vec<String>,
     pub search_history_open: bool,
+    pub collections_open: bool,
+    pub local_library_open: bool,
 
     pub tabs: Vec<BrowserTab>,
     pub active_tab: usize,
@@ -134,10 +133,13 @@ pub struct SFXCraftApp {
     pub sort_asc: bool,
     pub search_history_pos: usize,
     pub exclude_words: String,
+    pub exclude_words_draft: String,
     pub match_exactly: String,
+    pub match_exactly_draft: String,
+    pub advanced_search_open: bool,
     pub settings_filter: String,
     pub show_waveform_panel: bool,
-    /// Player pane: compact mode hides the waveform (mainUI.py:434-543).
+    /// Player pane: compact mode hides the waveform.
     pub player_compact: bool,
     pub player_normal_h: f32,
     pub player_drag_h: Option<f32>,
@@ -214,16 +216,24 @@ impl SFXCraftApp {
         expanded_packs.insert("UI & Interface Essentials".to_string());
         expanded_packs.insert("Combat & Weapon Foley".to_string());
 
+        #[cfg(target_arch = "wasm32")]
         let collections = if persisted.collections.is_empty() {
             default_collections()
         } else {
             persisted.collections
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let collections = persisted.collections;
+        let collections_open = !collections.is_empty();
+
+        #[cfg(target_arch = "wasm32")]
         let starred_ids = if persisted.starred_ids.is_empty() {
             default_starred_ids()
         } else {
             persisted.starred_ids
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let starred_ids = persisted.starred_ids;
 
         let start_view = match initial_view.as_deref() {
             Some("home") => (ViewKind::Home, "Home".to_string()),
@@ -278,10 +288,14 @@ impl SFXCraftApp {
             manage_groups_open: false,
             shuffle_state: None,
             collections,
+            #[cfg(target_arch = "wasm32")]
             curated: curated_collections(),
+            #[cfg(not(target_arch = "wasm32"))]
+            curated: Vec::new(),
             local_folders: persisted.local_folders,
             enabled_packs,
             expanded_packs,
+            #[cfg(target_arch = "wasm32")]
             search_history: if persisted.search_history.is_empty() {
                 vec![
                     "button".into(),
@@ -292,7 +306,11 @@ impl SFXCraftApp {
             } else {
                 persisted.search_history
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            search_history: persisted.search_history,
             search_history_open: false,
+            collections_open,
+            local_library_open: true,
             tabs,
             active_tab: 0,
             next_tab_id: 3,
@@ -300,7 +318,10 @@ impl SFXCraftApp {
             sort_asc: true,
             search_history_pos: 0,
             exclude_words: String::new(),
+            exclude_words_draft: String::new(),
             match_exactly: String::new(),
+            match_exactly_draft: String::new(),
+            advanced_search_open: false,
             settings_filter: String::new(),
             show_waveform_panel: true,
             player_compact: false,
@@ -562,6 +583,7 @@ impl SFXCraftApp {
                     self.expanded_packs.insert(pack_name.to_string());
                 }
                 self.local_folders.push(folder);
+                self.local_library_open = true;
                 // First real folder: drop the demo pack from the live list.
                 if self.local_folders.len() == 1 {
                     self.sounds.retain(|s| s.is_local_disk);
@@ -859,8 +881,7 @@ impl SFXCraftApp {
     }
 
     pub fn configure_visuals(ctx: &egui::Context) {
-        // Reference loads Segoe UI app-wide on Windows (styleSheetHardcodedModern.py:70);
-        // wasm has no font file and keeps egui defaults.
+        // Load Segoe UI app-wide on Windows; wasm keeps egui defaults.
         if let Ok(segoe) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
             let mut fonts = egui::FontDefinitions::default();
             fonts
@@ -895,8 +916,7 @@ impl SFXCraftApp {
             self.step_selection(1);
         }
 
-        // Ctrl+F focuses the search bar (searchBarUI.py:147-154); the Tab variant
-        // is a reference setting and is not built yet.
+        // Ctrl+F focuses the search bar.
         if ctx.input(|i| i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(Key::F)) {
             ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
         }
@@ -1049,7 +1069,7 @@ impl SFXCraftApp {
                 });
         }
 
-        // 4. Left Sidebar (250px, matching MECHANICS.md)
+        // 4. Left Sidebar (250px)
         egui::SidePanel::left("left_sidebar")
             .resizable(true)
             .default_width(250.0)
@@ -1074,7 +1094,7 @@ impl SFXCraftApp {
         egui::CentralPanel::default()
             .frame(Frame::none().fill(t.bg_main))
             .show(ctx, |ui| {
-                // Subtle tinted backdrop for Starred (forest green, picture-5) or UserCollection (collection color, picture-9)
+                // Subtle tinted backdrop for Starred (forest green) or UserCollection (collection color)
                 self.paint_view_tint(ui);
 
                 let view = self.current_tab().view.clone();
@@ -1221,7 +1241,7 @@ impl SFXCraftApp {
                 |ui| {
                     Self::menu_item_visuals(ui, &t);
                     // Destructive sample edits arrive with the waveform editor (#16);
-                    // shown disabled like the reference with nothing editable.
+                    // shown disabled until implemented.
                     for (label, key) in [
                         ("Reverse", "Ctrl+R"),
                         ("Swap Stereo Channels", "Ctrl+I"),
@@ -1293,19 +1313,15 @@ impl SFXCraftApp {
                         ui.close_menu();
                         self.navigate_current_tab(ViewKind::Home, "Home");
                     }
-                    if ui
-                        .checkbox(&mut self.show_waveform_panel, "Show Waveform Player")
-                        .clicked()
+                    if Self::menu_checkbox(
+                        ui,
+                        &mut self.show_waveform_panel,
+                        "Show Waveform Player",
+                        &t,
+                    )
+                    .clicked()
                     {
                         ui.close_menu();
-                    }
-                    ui.separator();
-                    if Self::menu_row(ui, "Settings", "", true) {
-                        ui.close_menu();
-                        self.navigate_current_tab(
-                            ViewKind::Settings(SettingsSection::Appearance),
-                            "Settings",
-                        );
                     }
                     ui.separator();
                     ui.menu_button("Tabs", |ui| {
@@ -1379,26 +1395,6 @@ impl SFXCraftApp {
                 },
             );
             ui.menu_button(
-                RichText::new("User")
-                    .size(FONT_MENU_BAR)
-                    .color(t.text_primary),
-                |ui| {
-                    Self::menu_item_visuals(ui, &t);
-                    if Self::menu_row(ui, "Settings", "", true) {
-                        ui.close_menu();
-                        self.navigate_current_tab(
-                            ViewKind::Settings(SettingsSection::Appearance),
-                            "Settings",
-                        );
-                    }
-                    ui.separator();
-                    if Self::menu_row(ui, "License Agreement", "", true) {
-                        ui.close_menu();
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(LICENSE_URL));
-                    }
-                },
-            );
-            ui.menu_button(
                 RichText::new("Help")
                     .size(FONT_MENU_BAR)
                     .color(t.text_primary),
@@ -1423,6 +1419,10 @@ impl SFXCraftApp {
                         self.set_toast("Diagnostics copied".to_string(), now);
                     }
                     ui.separator();
+                    if Self::menu_row(ui, "License Agreement", "", true) {
+                        ui.close_menu();
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(LICENSE_URL));
+                    }
                     if Self::menu_row(ui, "About SFXCraft", "", true) {
                         ui.close_menu();
                         self.show_about_modal = true;
@@ -1520,7 +1520,7 @@ impl SFXCraftApp {
 
     fn render_search_and_tabs(&mut self, ui: &mut Ui, _now: f64) {
         ui.horizontal_centered(|ui| {
-            // Search bar per searchBarUI.py: white container, radius 4, height 32.
+            // Search bar: white container, radius 4, height 32.
             let bar_w = self.settings.search_bar_size.clamp(150.0, 600.0);
             let has_filters = self.settings.search_in != SearchIn::AllColumns
                 || self.sort_col != SortColumn::BestMatch
@@ -1550,7 +1550,7 @@ impl SFXCraftApp {
                         ui.painter()
                             .rect_filled(div_rect, 0.0, Color32::from_rgb(230, 230, 230));
                         let mut query = self.current_tab().search_query.clone();
-                        // Per-mode placeholders per sharedStrings.py:123-127.
+                        // Per-mode search bar placeholders.
                         let placeholder = match self.settings.search_mode {
                             SearchMode::Keywords => "Search sounds using keywords...",
                             SearchMode::Balanced => "Type keywords or describe a sound...",
@@ -1662,8 +1662,7 @@ impl SFXCraftApp {
                                 let q = self.search_history[self.search_history_pos].clone();
                                 self.recall_search(&q);
                             }
-                            // The gap between the two arrows is ours (reference svg
-                            // art unrecovered): 6px total.
+                            // 6px total gap between back and forward arrows.
                             ui.add_space(4.0);
                             let (r, sr) =
                                 ui.allocate_exact_size(Vec2::new(10.0, 16.0), Sense::click());
@@ -1749,7 +1748,7 @@ impl SFXCraftApp {
                     .inner
                 });
 
-            // Autocomplete popup below the bar container per searchBarUI.py:416-461:
+            // Autocomplete popup below the bar container:
             // white item container, radius 4, the container's width. Drawn as an
             // explicit Area because egui's popup builds its frame from the parent
             // style, which would paint the dark menu ring. The memory flag stays
@@ -1781,8 +1780,7 @@ impl SFXCraftApp {
                             .show(ui, |ui| {
                                 ui.set_width(bar.width());
                                 ui.spacing_mut().item_spacing.y = 0.0;
-                                // Row height derived (combo items); the reference
-                                // row is a truncated decompile tail.
+                                // Fixed 24px row height for autocomplete suggestions.
                                 for (index, s) in suggestions.iter().enumerate() {
                                     let (r, sr) = ui.allocate_exact_size(
                                         Vec2::new(ui.available_width(), 24.0),
@@ -1870,8 +1868,8 @@ impl SFXCraftApp {
                     .fill(t.bg_raised)
                     .min_size(Vec2::new(28.0, 26.0));
                 let wf_resp = ui.add(wf_btn);
-                // Mini waveform, painter-drawn: no reference glyph exists and font
-                // coverage for wave characters is unreliable across the fallback chain.
+                // Mini waveform, painter-drawn because font coverage for wave
+                // characters is unreliable across the fallback chain.
                 // Inset by the live button content padding so it optically matches
                 // the glyph buttons beside it.
                 let pad = ui.style().spacing.button_padding;
@@ -1917,8 +1915,7 @@ impl SFXCraftApp {
         }
     }
 
-    /// A back/forward arrow inside the cited 10x16 box. The reference icon art
-    /// is unrecovered, so the glyph shape is ours; the box is cited.
+    /// A back/forward arrow inside a 10x16 box.
     fn paint_nav_arrow(ui: &mut Ui, r: Rect, left: bool, col: Color32) {
         let cy = r.center().y;
         let x0 = r.left();
@@ -1951,8 +1948,7 @@ impl SFXCraftApp {
         } else {
             Color32::from_rgb(102, 102, 102)
         };
-        // Magnifier mode icon, 18x18 box at the button's left margin 8; the svg's
-        // own ink inset puts the circle near x=10 in the reference.
+        // Magnifier mode icon, 18x18 box at the button's left margin 8.
         let mc = r.left_center() + Vec2::new(15.0, 0.0);
         ui.painter()
             .circle_stroke(mc, 4.5, Stroke::new(1.5_f32, tint));
@@ -1960,24 +1956,29 @@ impl SFXCraftApp {
             [mc + Vec2::new(3.5, 3.5), mc + Vec2::new(7.0, 7.0)],
             Stroke::new(1.5_f32, tint),
         );
-        // Dots icon, 16x16, spacing 2 after the magnifier per searchBarUI.py:88-113.
-        // Three vertical dots: the user confirmed the reference art; the svg ink
-        // itself is unrecovered.
+        // Three vertical dots, 16x16, spacing 2 after the magnifier.
         let dc = r.left_center() + Vec2::new(8.0 + 18.0 + 2.0 + 8.0, 0.0);
         for i in -1..=1 {
             ui.painter()
                 .circle_filled(dc + Vec2::new(0.0, i as f32 * 4.0), 1.5, tint);
         }
         if sr.clicked() {
-            ui.memory_mut(|m| m.toggle_popup(popup_id));
+            self.advanced_search_open = !self.advanced_search_open;
         }
-        if ui.memory(|m| m.is_popup_open(popup_id)) {
+        if self.advanced_search_open {
             self.render_advanced_search_popup(ui, popup_id, &sr);
         }
     }
 
-    /// One _ModeCard: height 56, margins 10, icon 20, title 14px, subtitle 11px.
-    fn render_mode_card(&mut self, ui: &mut Ui, mode: SearchMode, title: &str, subtitle: &str) {
+    /// One search mode selector card: compact height, vertically centered icon and labels.
+    fn render_mode_card(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        mode: SearchMode,
+        title: &str,
+        subtitle: &str,
+    ) {
         let t = self.tokens();
         let active = self.settings.search_mode == mode;
         // Natural language is unavailable until the local model milestone lands.
@@ -1987,17 +1988,17 @@ impl SFXCraftApp {
         } else {
             Sense::click()
         };
-        let (r, sr) = ui.allocate_exact_size(Vec2::new(182.0, 56.0), sense);
-        let bg = if active {
-            t.accent
+        let (r, sr) = ui.allocate_exact_size(Vec2::new(width, 44.0), sense);
+        let (bg, stroke) = if active {
+            (t.accent, Stroke::NONE)
         } else if unavailable {
-            t.bg_surface
+            (t.bg_surface, Stroke::new(1.0_f32, t.border))
         } else if sr.hovered() {
-            t.bg_hover
+            (t.bg_hover, Stroke::new(1.0_f32, t.border_strong))
         } else {
-            t.bg_raised
+            (t.bg_raised, Stroke::new(1.0_f32, t.border))
         };
-        ui.painter().rect_filled(r, Rounding::same(RADIUS_MD), bg);
+        ui.painter().rect(r, Rounding::same(RADIUS_MD), bg, stroke);
         let (title_col, sub_col) = if active {
             (t.on_accent, t.on_accent_muted)
         } else if unavailable {
@@ -2005,18 +2006,17 @@ impl SFXCraftApp {
         } else {
             (t.text_bright, t.text_secondary)
         };
-        let content = r.min + Vec2::new(10.0, 10.0);
-        // Icon 20x20: speech bubble, slider, text lines; our own shapes, the
-        // reference card icons are unrecovered svg art.
+        // Icon centered vertically in a 24px slot on the left.
+        let ic = Pos2::new(r.left() + 18.0, r.center().y);
         match mode {
             SearchMode::NaturalLanguage => {
-                let b = Rect::from_min_size(content, Vec2::new(16.0, 11.0));
+                let b = Rect::from_center_size(ic + Vec2::new(0.0, -1.5), Vec2::new(14.0, 9.5));
                 ui.painter()
-                    .rect_filled(b, Rounding::same(RADIUS_SM), title_col);
+                    .rect_filled(b, Rounding::same(RADIUS_XS), title_col);
                 let tail = [
-                    content + Vec2::new(4.0, 11.0),
-                    content + Vec2::new(4.0, 16.0),
-                    content + Vec2::new(9.0, 11.0),
+                    Pos2::new(b.left() + 3.0, b.bottom()),
+                    Pos2::new(b.left() + 3.0, b.bottom() + 4.0),
+                    Pos2::new(b.left() + 7.5, b.bottom()),
                 ];
                 ui.painter().add(Shape::convex_polygon(
                     tail.to_vec(),
@@ -2025,38 +2025,36 @@ impl SFXCraftApp {
                 ));
             }
             SearchMode::Balanced => {
-                let y = content.y + 9.0;
                 ui.painter().line_segment(
-                    [content + Vec2::new(0.0, y), content + Vec2::new(20.0, y)],
-                    Stroke::new(1.5_f32, title_col),
+                    [Pos2::new(ic.x - 7.0, ic.y), Pos2::new(ic.x + 7.0, ic.y)],
+                    Stroke::new(1.6_f32, title_col),
                 );
                 ui.painter()
-                    .circle_filled(content + Vec2::new(13.0, y), 4.0, title_col);
+                    .circle_filled(Pos2::new(ic.x + 2.5, ic.y), 3.3, title_col);
             }
             SearchMode::Keywords => {
-                for (i, w) in [20.0, 13.0, 16.0].iter().enumerate() {
+                for (i, w) in [14.0_f32, 9.5, 12.0].iter().enumerate() {
+                    let y = ic.y - 4.0 + i as f32 * 4.0;
                     ui.painter().line_segment(
-                        [
-                            content + Vec2::new(0.0, 4.0 + i as f32 * 6.0),
-                            content + Vec2::new(*w, 4.0 + i as f32 * 6.0),
-                        ],
+                        [Pos2::new(ic.x - 7.0, y), Pos2::new(ic.x - 7.0 + *w, y)],
                         Stroke::new(1.5_f32, title_col),
                     );
                 }
             }
         }
+        let text_x = r.left() + 34.0;
         ui.painter().text(
-            content + Vec2::new(34.0, 0.0),
-            egui::Align2::LEFT_TOP,
+            Pos2::new(text_x, r.center().y - 6.5),
+            egui::Align2::LEFT_CENTER,
             title,
-            FontId::proportional(FONT_H2),
+            FontId::proportional(FONT_BODY),
             title_col,
         );
         ui.painter().text(
-            content + Vec2::new(34.0, 24.0),
-            egui::Align2::LEFT_TOP,
+            Pos2::new(text_x, r.center().y + 7.5),
+            egui::Align2::LEFT_CENTER,
             subtitle,
-            FontId::proportional(11.0), // 11px per the card contract
+            FontId::proportional(FONT_SMALL),
             sub_col,
         );
         if sr.clicked() && !unavailable {
@@ -2065,182 +2063,265 @@ impl SFXCraftApp {
         }
     }
 
-    /// The 580px advanced search options popup below the mode button.
+    /// Advanced search options popover below the mode button.
+    /// Uses an independent `Area` rather than `egui::popup_below_widget` because egui's
+    /// memory only tracks a single popup ID at a time, so opening a `ComboBox` inside a
+    /// `popup_below_widget` would immediately close the parent popup.
     fn render_advanced_search_popup(&mut self, ui: &mut Ui, popup_id: Id, anchor: &egui::Response) {
         let t = self.tokens();
-        egui::popup_below_widget(
-            ui,
-            popup_id,
-            anchor,
-            egui::PopupCloseBehavior::CloseOnClickOutside,
-            |ui| {
-                Self::menu_item_visuals(ui, &t);
-                ui.set_width(580.0); // fixed width per advancedSearchOptionsWidget.py
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                    ui.label(
-                        RichText::new("Search mode")
-                            .size(FONT_BODY)
-                            .color(t.text_primary),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        // Subtitles are our own copy; the reference strings are unrecovered.
-                        self.render_mode_card(
-                            ui,
-                            SearchMode::NaturalLanguage,
-                            "Natural Language",
-                            "Describe it in plain words",
-                        );
-                        self.render_mode_card(
-                            ui,
-                            SearchMode::Balanced,
-                            "Balanced",
-                            "Keywords and description",
-                        );
-                        self.render_mode_card(
-                            ui,
-                            SearchMode::Keywords,
-                            "Keywords",
-                            "Match keywords only",
-                        );
-                    });
-                    // Attention-tinted status pill while natural language is unavailable.
-                    let pill_w = ui.available_width();
-                    let (r, _) = ui.allocate_exact_size(Vec2::new(pill_w, 48.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(r, Rounding::same(RADIUS_MD), t.danger_bg);
-                    ui.painter().circle_filled(
-                        r.left_center() + Vec2::new(12.0, 0.0),
-                        3.0,
-                        t.text_alert,
-                    );
-                    ui.painter().text(
-                        r.left_center() + Vec2::new(28.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        "Natural language search needs the model from the find-similar milestone",
-                        FontId::proportional(13.0), // 13px per the pill contract
-                        t.text_primary,
-                    );
-                    // shortcut: both toggles are stored but inert; local ranking and
-                    // synonym engines do not exist yet, apply them when they land.
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 16.0;
-                        ui.checkbox(&mut self.settings.smart_sort, "Smart Sort")
-                            .on_hover_text("Relevance ranking, inert locally for now");
-                        ui.checkbox(&mut self.settings.thesaurus, "Thesaurus")
-                            .on_hover_text("Synonym expansion, inert locally for now");
-                    });
-                    let grid = egui::Grid::new("advanced_search_grid")
-                        .num_columns(3)
-                        .spacing(Vec2::new(8.0, 6.0));
-                    grid.show(ui, |ui| {
-                        ui.set_min_width(100.0); // label column width per the popup rows
-                        ui.label(
-                            RichText::new("Search in")
-                                .size(FONT_BODY)
-                                .color(t.text_primary),
-                        );
-                        let scope = self.settings.search_in;
-                        egui::ComboBox::from_id_salt("search_in_scope")
-                            .selected_text(scope.label())
-                            .show_ui(ui, |ui| {
-                                for v in SearchIn::ALL {
-                                    ui.selectable_value(&mut self.settings.search_in, v, v.label());
-                                }
+        let had_child_popup = ui.memory(|m| m.any_popup_open());
+        let pos = anchor.rect.left_bottom() + Vec2::new(0.0, 4.0);
+        let mut close_requested = false;
+        let area_resp = egui::Area::new(popup_id)
+            .order(egui::Order::Foreground)
+            .constrain(true)
+            .fixed_pos(pos)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style())
+                    .fill(t.bg_menu)
+                    .stroke(Stroke::new(1.0_f32, t.border))
+                    .rounding(Rounding::same(RADIUS_MD))
+                    .inner_margin(Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_width(516.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+                            ui.label(
+                                RichText::new("Search mode")
+                                    .size(FONT_BODY)
+                                    .color(t.text_secondary)
+                                    .strong(),
+                            );
+                            let card_w = ((ui.available_width() - 16.0) / 3.0).floor();
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                self.render_mode_card(
+                                    ui,
+                                    card_w,
+                                    SearchMode::NaturalLanguage,
+                                    "Natural Language",
+                                    "Describe it in plain words",
+                                );
+                                self.render_mode_card(
+                                    ui,
+                                    card_w,
+                                    SearchMode::Balanced,
+                                    "Balanced",
+                                    "Keywords & description",
+                                );
+                                self.render_mode_card(
+                                    ui,
+                                    card_w,
+                                    SearchMode::Keywords,
+                                    "Keywords",
+                                    "Match keywords only",
+                                );
                             });
-                        ui.end_row();
-                        ui.label(
-                            RichText::new("Sort by")
-                                .size(FONT_BODY)
-                                .color(t.text_primary),
-                        );
-                        egui::ComboBox::from_id_salt("sort_by_col")
-                            .selected_text(self.sort_col.label())
-                            .show_ui(ui, |ui| {
-                                for v in SortColumn::ALL {
-                                    ui.selectable_value(&mut self.sort_col, v, v.label());
-                                }
+                            // Attention-tinted status pill while natural language is unavailable.
+                            let pill_w = ui.available_width();
+                            let (r, _) =
+                                ui.allocate_exact_size(Vec2::new(pill_w, 32.0), Sense::hover());
+                            ui.painter().rect(
+                                r,
+                                Rounding::same(RADIUS),
+                                t.danger_bg,
+                                Stroke::new(1.0_f32, t.border),
+                            );
+                            ui.painter().circle_filled(
+                                r.left_center() + Vec2::new(12.0, 0.0),
+                                3.0,
+                                t.text_alert,
+                            );
+                            ui.painter().text(
+                                r.left_center() + Vec2::new(24.0, 0.0),
+                                egui::Align2::LEFT_CENTER,
+                                "Natural language search is coming in a future update",
+                                FontId::proportional(FONT_BODY),
+                                t.text_primary,
+                            );
+                            // Both toggles are stored but inert until local ranking / synonym engines land.
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 18.0;
+                                themed_checkbox_row(
+                                    ui,
+                                    &mut self.settings.smart_sort,
+                                    "Smart Sort",
+                                    "Relevance ranking, inert locally for now",
+                                    &t,
+                                );
+                                themed_checkbox_row(
+                                    ui,
+                                    &mut self.settings.thesaurus,
+                                    "Thesaurus",
+                                    "Synonym expansion, inert locally for now",
+                                    &t,
+                                );
                             });
-                        // A-Z / Z-A order combobox, 64 wide.
-                        ui.allocate_ui(Vec2::new(64.0, 20.0), |ui| {
-                            let order_label = if self.sort_asc { "A-Z" } else { "Z-A" };
-                            egui::ComboBox::from_id_salt("sort_order")
-                                .selected_text(order_label)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.sort_asc, true, "A-Z");
-                                    ui.selectable_value(&mut self.sort_asc, false, "Z-A");
+
+                            let label_w = 92.0;
+                            let control_w = (ui.available_width() - label_w - 8.0).max(180.0);
+                            let grid = egui::Grid::new("advanced_search_grid")
+                                .num_columns(2)
+                                .min_col_width(label_w)
+                                .spacing(Vec2::new(8.0, 8.0));
+                            grid.show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("Search in")
+                                        .size(FONT_BODY)
+                                        .color(t.text_secondary),
+                                );
+                                let scope = self.settings.search_in;
+                                egui::ComboBox::from_id_salt("search_in_scope")
+                                    .width(160.0)
+                                    .selected_text(scope.label())
+                                    .show_ui(ui, |ui| {
+                                        for v in SearchIn::ALL {
+                                            ui.selectable_value(
+                                                &mut self.settings.search_in,
+                                                v,
+                                                v.label(),
+                                            );
+                                        }
+                                    });
+                                ui.end_row();
+
+                                ui.label(
+                                    RichText::new("Sort by")
+                                        .size(FONT_BODY)
+                                        .color(t.text_secondary),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    egui::ComboBox::from_id_salt("sort_by_col")
+                                        .width(160.0)
+                                        .selected_text(self.sort_col.label())
+                                        .show_ui(ui, |ui| {
+                                            for v in SortColumn::ALL {
+                                                ui.selectable_value(
+                                                    &mut self.sort_col,
+                                                    v,
+                                                    v.label(),
+                                                );
+                                            }
+                                        });
+                                    let order_label = if self.sort_asc { "A-Z" } else { "Z-A" };
+                                    egui::ComboBox::from_id_salt("sort_order")
+                                        .width(72.0)
+                                        .selected_text(order_label)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.sort_asc, true, "A-Z");
+                                            ui.selectable_value(&mut self.sort_asc, false, "Z-A");
+                                        });
                                 });
+                                ui.end_row();
+
+                                ui.label(
+                                    RichText::new("Exclude words")
+                                        .size(FONT_BODY)
+                                        .color(t.text_secondary),
+                                );
+                                render_tag_input(
+                                    ui,
+                                    Id::new("exclude_words_tags"),
+                                    &mut self.exclude_words,
+                                    &mut self.exclude_words_draft,
+                                    "Type word, press , or Enter",
+                                    control_w,
+                                    &t,
+                                );
+                                ui.end_row();
+
+                                ui.label(
+                                    RichText::new("Match exactly")
+                                        .size(FONT_BODY)
+                                        .color(t.text_secondary),
+                                );
+                                render_tag_input(
+                                    ui,
+                                    Id::new("match_exactly_tags"),
+                                    &mut self.match_exactly,
+                                    &mut self.match_exactly_draft,
+                                    "Type word, press , or Enter",
+                                    control_w,
+                                    &t,
+                                );
+                                ui.end_row();
+                            });
+
+                            ui.add_space(2.0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                if ui
+                                    .add_sized(
+                                        Vec2::new(88.0, 28.0),
+                                        egui::Button::new(
+                                            RichText::new("Search")
+                                                .size(FONT_BODY)
+                                                .color(t.on_accent)
+                                                .strong(),
+                                        )
+                                        .fill(t.accent)
+                                        .stroke(Stroke::NONE)
+                                        .rounding(Rounding::same(RADIUS)),
+                                    )
+                                    .clicked()
+                                {
+                                    commit_tag_draft(
+                                        &mut self.exclude_words,
+                                        &mut self.exclude_words_draft,
+                                    );
+                                    commit_tag_draft(
+                                        &mut self.match_exactly,
+                                        &mut self.match_exactly_draft,
+                                    );
+                                    close_requested = true;
+                                }
+                                if ui
+                                    .add_sized(
+                                        Vec2::new(88.0, 28.0),
+                                        egui::Button::new(
+                                            RichText::new("Reset")
+                                                .size(FONT_BODY)
+                                                .color(t.text_primary),
+                                        )
+                                        .fill(t.bg_widget_inactive)
+                                        .stroke(Stroke::new(1.0_f32, t.border))
+                                        .rounding(Rounding::same(RADIUS)),
+                                    )
+                                    .clicked()
+                                {
+                                    self.settings.search_in = SearchIn::AllColumns;
+                                    self.sort_col = SortColumn::BestMatch;
+                                    self.sort_asc = true;
+                                    self.exclude_words.clear();
+                                    self.exclude_words_draft.clear();
+                                    self.match_exactly.clear();
+                                    self.match_exactly_draft.clear();
+                                    self.settings.smart_sort = false;
+                                    self.settings.thesaurus = true;
+                                }
+                            });
                         });
-                        ui.end_row();
-                        ui.label(
-                            RichText::new("Exclude words")
-                                .size(FONT_BODY)
-                                .color(t.text_primary),
-                        );
-                        let mut excl = self.exclude_words.clone();
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut excl)
-                                .hint_text("Comma separated")
-                                .desired_width(f32::INFINITY),
-                        );
-                        if r.changed() {
-                            self.exclude_words = excl;
-                        }
-                        ui.end_row();
-                        ui.label(
-                            RichText::new("Match exactly")
-                                .size(FONT_BODY)
-                                .color(t.text_primary),
-                        );
-                        let mut exact = self.match_exactly.clone();
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut exact)
-                                .hint_text("Comma separated")
-                                .desired_width(f32::INFINITY),
-                        );
-                        if r.changed() {
-                            self.match_exactly = exact;
-                        }
-                        ui.end_row();
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        // Search: v3SmallPrimary.
-                        if ui
-                            .add_sized(
-                                Vec2::new(100.0, 26.0),
-                                egui::Button::new(
-                                    RichText::new("Search").size(FONT_BODY).color(t.on_accent),
-                                )
-                                .fill(t.accent),
-                            )
-                            .clicked()
-                        {
-                            ui.memory_mut(|m| m.close_popup());
-                        }
-                        // Reset: v3Small.
-                        if ui
-                            .add_sized(
-                                Vec2::new(100.0, 26.0),
-                                egui::Button::new(
-                                    RichText::new("Reset").size(FONT_BODY).color(t.text_primary),
-                                )
-                                .fill(t.bg_widget_hovered),
-                            )
-                            .clicked()
-                        {
-                            self.settings.search_in = SearchIn::AllColumns;
-                            self.sort_col = SortColumn::BestMatch;
-                            self.sort_asc = true;
-                            self.exclude_words.clear();
-                            self.match_exactly.clear();
-                            self.settings.smart_sort = false;
-                            self.settings.thesaurus = true;
-                        }
-                    });
-                });
-            },
-        );
+            });
+
+        let has_child_popup = ui.memory(|m| m.any_popup_open());
+        let clicked_outside = !anchor.clicked()
+            && !had_child_popup
+            && !has_child_popup
+            && ui.input(|i| {
+                i.pointer.primary_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| {
+                        !area_resp.response.rect.contains(p) && !anchor.rect.contains(p)
+                    })
+            });
+        let escape_pressed =
+            !had_child_popup && !has_child_popup && ui.input(|i| i.key_pressed(Key::Escape));
+        if close_requested || clicked_outside || escape_pressed {
+            commit_tag_draft(&mut self.exclude_words, &mut self.exclude_words_draft);
+            commit_tag_draft(&mut self.match_exactly, &mut self.match_exactly_draft);
+            self.advanced_search_open = false;
+        }
     }
 
     fn render_main_sidebar(&mut self, ui: &mut Ui, now: f64) {
@@ -2280,12 +2361,27 @@ impl SFXCraftApp {
             });
             ui.add_space(2.0);
 
+            let tree = self.pack_tree();
+            let local_expanded = self.local_library_open && !tree.is_empty();
+            let local_open_t = ui.ctx().animate_bool_with_time(
+                Id::new("local_library_expand"),
+                local_expanded,
+                0.16,
+            );
             let is_all_local = matches!(self.current_tab().view, ViewKind::AllLocal);
-            if sidebar_row(ui, "Local", is_all_local, SidebarIcon::Chevron(1.0), &t) {
+            if sidebar_row(
+                ui,
+                "Local",
+                is_all_local,
+                SidebarIcon::Chevron(local_open_t),
+                &t,
+            ) {
+                if !tree.is_empty() {
+                    self.local_library_open = !self.local_library_open;
+                }
                 self.navigate_current_tab(ViewKind::AllLocal, "Local");
             }
 
-            let tree = self.pack_tree();
             let current_view = self.current_tab().view.clone();
             let mut remove_folder_idx: Option<usize> = None;
             let mut rescan_requested = false;
@@ -2293,56 +2389,135 @@ impl SFXCraftApp {
             let mut remove_history: Option<String> = None;
             let mut clear_history = false;
             let row_step = 24.0 + ui.spacing().item_spacing.y;
-            for (pack, subfolders) in tree {
-                let expanded = self.expanded_packs.contains(&pack);
-                let open_t = ui.ctx().animate_bool_with_time(
-                    Id::new(("pack_expand", pack.as_str())),
-                    expanded,
-                    0.16,
-                );
-                let is_pack_selected = current_view == ViewKind::Pack(pack.clone());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
-                    ui.add_space(4.0);
-                    if sidebar_chevron_button(ui, open_t, &t) {
-                        if expanded {
-                            self.expanded_packs.remove(&pack);
-                        } else {
-                            self.expanded_packs.insert(pack.clone());
-                        }
-                    }
-                    let enabled = self.enabled_packs.entry(pack.clone()).or_insert(true);
-                    themed_checkbox(ui, enabled, &t);
-                    let resp =
-                        sidebar_row_resp(ui, &pack, is_pack_selected, SidebarIcon::Folder, &t);
-                    if resp.clicked() {
-                        self.navigate_current_tab(ViewKind::Pack(pack.clone()), pack.clone());
-                    }
-                    let root_idx = self.local_folders.iter().position(|f| {
-                        f.file_name().and_then(|n| n.to_str()) == Some(pack.as_str())
-                    });
-                    let pack_dir = self.sidebar_dir(&pack, None);
-                    resp.context_menu(|ui| {
-                        if let Some(dir) = &pack_dir {
-                            sidebar_path_menu(ui, dir);
-                            ui.separator();
-                        }
-                        if ui.button("Rescan library").clicked() {
-                            ui.close_menu();
-                            rescan_requested = true;
-                        }
-                        if let Some(idx) = root_idx {
-                            if ui.button("Remove folder from library").clicked() {
-                                ui.close_menu();
-                                remove_folder_idx = Some(idx);
+
+            if local_open_t > 0.0 && !tree.is_empty() {
+                let anim_full_h = if local_open_t < 1.0 {
+                    let item_gap = ui.spacing().item_spacing.y;
+                    Some(
+                        tree.iter()
+                            .map(|(pack, subfolders)| {
+                                let expanded = self.expanded_packs.contains(pack);
+                                let sub_h = if expanded && !subfolders.is_empty() {
+                                    subfolders.len() as f32 * row_step + item_gap
+                                } else {
+                                    0.0
+                                };
+                                row_step + sub_h
+                            })
+                            .sum::<f32>(),
+                    )
+                } else {
+                    None
+                };
+
+                let render_tree = |ui: &mut Ui| {
+                    for (pack, subfolders) in tree {
+                        let expanded = self.expanded_packs.contains(&pack);
+                        let open_t = ui.ctx().animate_bool_with_time(
+                            Id::new(("pack_expand", pack.as_str())),
+                            expanded,
+                            0.16,
+                        );
+                        let is_pack_selected = current_view == ViewKind::Pack(pack.clone());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            ui.add_space(4.0);
+                            if sidebar_chevron_button(ui, open_t, &t) {
+                                if expanded {
+                                    self.expanded_packs.remove(&pack);
+                                } else {
+                                    self.expanded_packs.insert(pack.clone());
+                                }
+                            }
+                            let enabled = self.enabled_packs.entry(pack.clone()).or_insert(true);
+                            themed_checkbox(ui, enabled, &t);
+                            let resp = sidebar_row_resp(
+                                ui,
+                                &pack,
+                                is_pack_selected,
+                                SidebarIcon::Folder,
+                                &t,
+                            );
+                            if resp.clicked() {
+                                self.navigate_current_tab(
+                                    ViewKind::Pack(pack.clone()),
+                                    pack.clone(),
+                                );
+                            }
+                            let root_idx = self.local_folders.iter().position(|f| {
+                                f.file_name().and_then(|n| n.to_str()) == Some(pack.as_str())
+                            });
+                            let pack_dir = self.sidebar_dir(&pack, None);
+                            resp.context_menu(|ui| {
+                                if let Some(dir) = &pack_dir {
+                                    sidebar_path_menu(ui, dir);
+                                    ui.separator();
+                                }
+                                if ui.button("Rescan library").clicked() {
+                                    ui.close_menu();
+                                    rescan_requested = true;
+                                }
+                                if let Some(idx) = root_idx {
+                                    if ui.button("Remove folder from library").clicked() {
+                                        ui.close_menu();
+                                        remove_folder_idx = Some(idx);
+                                    }
+                                }
+                            });
+                        });
+
+                        if open_t > 0.0 && !subfolders.is_empty() {
+                            let full_h = subfolders.len() as f32 * row_step;
+                            let ease = 1.0 - (1.0 - open_t).powi(3); // easeOutCubic
+                            let shown_h = (full_h * ease).max(1.0);
+                            let (clip_rect, _) = ui.allocate_exact_size(
+                                Vec2::new(ui.available_width(), shown_h),
+                                Sense::hover(),
+                            );
+                            let mut child = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(Rect::from_min_size(
+                                        clip_rect.min,
+                                        Vec2::new(clip_rect.width(), full_h),
+                                    ))
+                                    .layout(Layout::top_down(Align::LEFT)),
+                            );
+                            child.set_clip_rect(clip_rect.intersect(ui.clip_rect()));
+                            for sub in subfolders {
+                                let selected = current_view
+                                    == ViewKind::Subfolder {
+                                        pack: pack.clone(),
+                                        subfolder: sub.clone(),
+                                    };
+                                child.horizontal(|ui| {
+                                    ui.add_space(34.0);
+                                    let resp = sidebar_row_resp(
+                                        ui,
+                                        &sub,
+                                        selected,
+                                        SidebarIcon::Folder,
+                                        &t,
+                                    );
+                                    if resp.clicked() {
+                                        self.navigate_current_tab(
+                                            ViewKind::Subfolder {
+                                                pack: pack.clone(),
+                                                subfolder: sub.clone(),
+                                            },
+                                            sub.clone(),
+                                        );
+                                    }
+                                    if let Some(dir) = self.sidebar_dir(&pack, Some(&sub)) {
+                                        resp.context_menu(|ui| sidebar_path_menu(ui, &dir));
+                                    }
+                                });
                             }
                         }
-                    });
-                });
+                    }
+                };
 
-                if open_t > 0.0 && !subfolders.is_empty() {
-                    let full_h = subfolders.len() as f32 * row_step;
-                    let ease = 1.0 - (1.0 - open_t).powi(3); // easeOutCubic
+                if let Some(full_h) = anim_full_h {
+                    let ease = 1.0 - (1.0 - local_open_t).powi(3);
                     let shown_h = (full_h * ease).max(1.0);
                     let (clip_rect, _) = ui.allocate_exact_size(
                         Vec2::new(ui.available_width(), shown_h),
@@ -2357,30 +2532,9 @@ impl SFXCraftApp {
                             .layout(Layout::top_down(Align::LEFT)),
                     );
                     child.set_clip_rect(clip_rect.intersect(ui.clip_rect()));
-                    for sub in subfolders {
-                        let selected = current_view
-                            == ViewKind::Subfolder {
-                                pack: pack.clone(),
-                                subfolder: sub.clone(),
-                            };
-                        child.horizontal(|ui| {
-                            ui.add_space(34.0);
-                            let resp =
-                                sidebar_row_resp(ui, &sub, selected, SidebarIcon::Folder, &t);
-                            if resp.clicked() {
-                                self.navigate_current_tab(
-                                    ViewKind::Subfolder {
-                                        pack: pack.clone(),
-                                        subfolder: sub.clone(),
-                                    },
-                                    sub.clone(),
-                                );
-                            }
-                            if let Some(dir) = self.sidebar_dir(&pack, Some(&sub)) {
-                                resp.context_menu(|ui| sidebar_path_menu(ui, &dir));
-                            }
-                        });
-                    }
+                    render_tree(&mut child);
+                } else {
+                    render_tree(ui);
                 }
             }
 
@@ -2421,62 +2575,97 @@ impl SFXCraftApp {
             let is_starred = current_view == ViewKind::Starred;
             if sidebar_row(
                 ui,
-                &format!("☆  Starred  ({})", self.starred_ids.len()),
+                &format!("Starred  ({})", self.starred_ids.len()),
                 is_starred,
-                SidebarIcon::None,
+                SidebarIcon::Star,
                 &t,
             ) {
                 self.navigate_current_tab(ViewKind::Starred, "Starred");
             }
 
-            let is_curated = matches!(
-                current_view,
-                ViewKind::CuratedCollectionsGrid | ViewKind::CuratedCollection(_)
-            );
-            if sidebar_row(
-                ui,
-                "Curated Collections",
-                is_curated,
-                SidebarIcon::Dot(t.accent),
-                &t,
-            ) {
-                self.navigate_current_tab(ViewKind::CuratedCollectionsGrid, "Curated Collections");
+            #[cfg(target_arch = "wasm32")]
+            {
+                let is_curated = matches!(
+                    current_view,
+                    ViewKind::CuratedCollectionsGrid | ViewKind::CuratedCollection(_)
+                );
+                if sidebar_row(
+                    ui,
+                    "Curated Collections",
+                    is_curated,
+                    SidebarIcon::Dot(t.accent),
+                    &t,
+                ) {
+                    self.navigate_current_tab(
+                        ViewKind::CuratedCollectionsGrid,
+                        "Curated Collections",
+                    );
+                }
             }
 
+            let cols_expanded = self.collections_open && !self.collections.is_empty();
+            let cols_open_t = ui.ctx().animate_bool_with_time(
+                Id::new("my_collections_expand"),
+                cols_expanded,
+                0.16,
+            );
             let is_my_cols = current_view == ViewKind::MyCollectionsGrid;
             if sidebar_row(
                 ui,
                 "My Collections",
                 is_my_cols,
-                SidebarIcon::Chevron(1.0),
+                SidebarIcon::Chevron(cols_open_t),
                 &t,
             ) {
+                if !self.collections.is_empty() {
+                    self.collections_open = !self.collections_open;
+                }
                 self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
             }
 
-            let cols_snapshot = self.collections.clone();
-            for col in cols_snapshot {
-                let selected = current_view == ViewKind::UserCollection(col.id.clone());
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    let dot = Color32::from_rgb(col.color[0], col.color[1], col.color[2]);
-                    let resp = sidebar_row_resp(ui, &col.name, selected, SidebarIcon::Dot(dot), &t);
-                    if resp.clicked() {
-                        self.navigate_current_tab(
-                            ViewKind::UserCollection(col.id.clone()),
-                            col.name.clone(),
-                        );
-                    }
-                    resp.context_menu(|ui| {
-                        if ui.button("Delete collection").clicked() {
-                            ui.close_menu();
-                            delete_collection = Some(col.id.clone());
+            if cols_open_t > 0.0 && !self.collections.is_empty() {
+                let cols_snapshot = self.collections.clone();
+                let full_h = cols_snapshot.len() as f32 * row_step;
+                let ease = 1.0 - (1.0 - cols_open_t).powi(3);
+                let shown_h = (full_h * ease).max(1.0);
+                let (clip_rect, _) = ui
+                    .allocate_exact_size(Vec2::new(ui.available_width(), shown_h), Sense::hover());
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_size(
+                            clip_rect.min,
+                            Vec2::new(clip_rect.width(), full_h),
+                        ))
+                        .layout(Layout::top_down(Align::LEFT)),
+                );
+                child.set_clip_rect(clip_rect.intersect(ui.clip_rect()));
+                for col in cols_snapshot {
+                    let selected = current_view == ViewKind::UserCollection(col.id.clone());
+                    child.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        let dot = Color32::from_rgb(col.color[0], col.color[1], col.color[2]);
+                        let resp =
+                            sidebar_row_resp(ui, &col.name, selected, SidebarIcon::Dot(dot), &t);
+                        if resp.clicked() {
+                            self.navigate_current_tab(
+                                ViewKind::UserCollection(col.id.clone()),
+                                col.name.clone(),
+                            );
                         }
+                        resp.context_menu(|ui| {
+                            if ui.button("Delete collection").clicked() {
+                                ui.close_menu();
+                                delete_collection = Some(col.id.clone());
+                            }
+                        });
                     });
-                });
+                }
             }
             if let Some(id) = delete_collection {
                 self.delete_collection(&id, now);
+                if self.collections.is_empty() {
+                    self.collections_open = false;
+                }
             }
 
             ui.add_space(14.0);
@@ -2489,9 +2678,10 @@ impl SFXCraftApp {
                     .strong(),
             );
             ui.add_space(2.0);
+            let hist_expanded = self.search_history_open && !self.search_history.is_empty();
             let hist_open_t = ui.ctx().animate_bool_with_time(
                 Id::new("search_history_expand"),
-                self.search_history_open,
+                hist_expanded,
                 0.16,
             );
             if sidebar_row(
@@ -2500,7 +2690,8 @@ impl SFXCraftApp {
                 false,
                 SidebarIcon::Chevron(hist_open_t),
                 &t,
-            ) {
+            ) && !self.search_history.is_empty()
+            {
                 self.search_history_open = !self.search_history_open;
             }
             if hist_open_t > 0.0 && !self.search_history.is_empty() {
@@ -2548,9 +2739,13 @@ impl SFXCraftApp {
             }
             if clear_history {
                 self.search_history.clear();
+                self.search_history_open = false;
                 self.save_state();
             } else if let Some(h) = remove_history {
                 self.search_history.retain(|x| x != &h);
+                if self.search_history.is_empty() {
+                    self.search_history_open = false;
+                }
                 self.save_state();
             }
         });
@@ -2641,6 +2836,7 @@ impl SFXCraftApp {
                 ) {
                     self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
                 }
+                #[cfg(target_arch = "wasm32")]
                 if home_card(
                     ui,
                     "Curated Collections",
@@ -3263,8 +3459,7 @@ impl SFXCraftApp {
         }
     }
 
-    /// Row context menu. The reference lists 22 actions; the ones that need cloud, upload,
-    /// metadata editing or Strata features have no SFXCraft equivalent and stay disabled.
+    /// Row context menu for sound items.
     fn row_menu(
         ui: &mut Ui,
         starred: bool,
@@ -3321,23 +3516,6 @@ impl SFXCraftApp {
             true,
             RowAction::Shuffle,
         );
-        for (label, shortcut) in [
-            ("Delete", ""),
-            ("Upload new version", "Ctrl+Shift+U"),
-            ("Make files available in Soundly Free", ""),
-            ("Download selected files", ""),
-            ("Move", "Ctrl+Shift+M"),
-            ("Open metadata panel", "Ctrl+E"),
-            ("Edit metadata on selected files", ""),
-            ("Open associated Strata project in REAPER", ""),
-            ("More from this recording session", ""),
-            ("List sounds added at this date", ""),
-            ("Open selected files as one multichannel file", ""),
-            ("Give us feedback on this sound", ""),
-            ("BETA | Generate AI Tags", ""),
-        ] {
-            item(ui, label, shortcut, false, RowAction::Unavailable);
-        }
         chosen
     }
 
@@ -3398,7 +3576,6 @@ impl SFXCraftApp {
                 self.shuffle_state = Some((seed, q));
                 self.set_toast("Results shuffled", now);
             }
-            RowAction::Unavailable => {}
         }
     }
 
@@ -3755,8 +3932,8 @@ impl SFXCraftApp {
         self.render_transport_bar(ui, &item, now);
     }
 
-    /// waveformControlsBar: info labels, channel selector, display toggles
-    /// (audioEditorView.py:2266-2438). Height 24, margins (16,0,16,0), spacing 6.
+    /// Waveform info strip: timecodes, format, filename, channel selector, display toggles.
+    /// Height 24, margins (16,0,16,0), spacing 6.
     fn render_info_strip(&mut self, ui: &mut Ui, item: &SoundItem) {
         let t = self.tokens();
         let (rect, _) = ui.allocate_exact_size(
@@ -3838,6 +4015,8 @@ impl SFXCraftApp {
             );
             if self.settings.show_channel_selector {
                 ui.add_space(8.0);
+                let chip_h = 18.0_f32;
+                let font = FontId::proportional(FONT_SMALL);
                 for mode in [
                     ChannelMode::SwapStereo,
                     ChannelMode::MonoSum,
@@ -3846,18 +4025,40 @@ impl SFXCraftApp {
                     ChannelMode::Stereo,
                 ] {
                     let active = self.channel_mode == mode;
-                    let text = RichText::new(mode.label())
-                        .size(FONT_SMALL)
-                        .color(if active {
-                            t.on_accent
-                        } else {
-                            t.text_secondary
-                        });
-                    let btn = egui::Button::new(text)
-                        .fill(if active { t.accent } else { t.bg_raised })
-                        .rounding(Rounding::same(RADIUS_MD))
-                        .min_size(Vec2::new(0.0, 16.0));
-                    if ui.add(btn).clicked() {
+                    let label = mode.label();
+                    let galley = ui.painter().layout_no_wrap(
+                        label.to_string(),
+                        font.clone(),
+                        Color32::WHITE,
+                    );
+                    let chip_w = (galley.size().x + 12.0).ceil().max(chip_h);
+                    let (rect, resp) =
+                        ui.allocate_exact_size(Vec2::new(chip_w, chip_h), Sense::click());
+                    let (bg, stroke, fg) = if active {
+                        (t.accent, Stroke::NONE, t.on_accent)
+                    } else if resp.hovered() {
+                        (
+                            t.bg_hover,
+                            Stroke::new(1.0_f32, t.border_strong),
+                            t.text_primary,
+                        )
+                    } else {
+                        (
+                            t.bg_raised,
+                            Stroke::new(1.0_f32, t.border),
+                            t.text_secondary,
+                        )
+                    };
+                    ui.painter()
+                        .rect(rect, Rounding::same(RADIUS_PILL), bg, stroke);
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        font.clone(),
+                        fg,
+                    );
+                    if resp.clicked() {
                         self.channel_mode = mode;
                     }
                     ui.add_space(4.0);
@@ -3866,7 +4067,7 @@ impl SFXCraftApp {
         });
     }
 
-    /// audioPlayerControlBar: left | centre | right (audioEditorView.py:3796-3893).
+    /// Transport control bar: left controls and centred playback buttons.
     fn render_transport_bar(&mut self, ui: &mut Ui, item: &SoundItem, now: f64) {
         let t = self.tokens();
         let (bar, _) =
@@ -3875,7 +4076,6 @@ impl SFXCraftApp {
         let centre_w = 36.0 + 6.0 + 36.0 + 6.0 + 36.0;
         let centre = Rect::from_center_size(bar.center(), Vec2::new(centre_w, 36.0));
         let left = Rect::from_min_max(inner.min, Pos2::new(centre.left() - 12.0, inner.max.y));
-        let right = Rect::from_min_max(Pos2::new(centre.right() + 12.0, inner.min.y), inner.max);
 
         // Centre: rewind | play (circular, 36) | options
         let mut c = ui.new_child(
@@ -4011,43 +4211,11 @@ impl SFXCraftApp {
                 .fixed_decimals(1)
                 .suffix(" dB"),
         );
-
-        // Right: Place it, Shape it, Cloud Bridge (reverb, EQ and bridge are not built yet)
-        let mut r = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(right)
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        r.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-        icon_button(
-            &mut r,
-            Vec2::new(38.0, 24.0),
-            PlayIcon::CloudBridge,
-            ButtonStyle::Disabled,
-            "Cloud Bridge (not available yet)",
-            &t,
-        );
-        icon_button(
-            &mut r,
-            Vec2::new(36.0, 24.0),
-            PlayIcon::ShapeIt,
-            ButtonStyle::Disabled,
-            "Shape it (EQ) Ctrl+Shift+2 (not available yet)",
-            &t,
-        );
-        icon_button(
-            &mut r,
-            Vec2::new(36.0, 24.0),
-            PlayIcon::PlaceIt,
-            ButtonStyle::Disabled,
-            "Place it (Reverb) Ctrl+Shift+1 (not available yet)",
-            &t,
-        );
     }
 
     fn render_settings_view(&mut self, ui: &mut Ui, section: SettingsSection, now: f64) {
         let t = self.tokens();
-        // Centered Settings layout matching reference/picture-2, 4, 10, 11
+        // Centered Settings layout.
         ui.vertical_centered(|ui| {
             Frame::none()
                 .fill(t.bg_raised)
@@ -4748,6 +4916,7 @@ impl SFXCraftApp {
                             color: palette[self.new_collection_color_idx],
                             sound_ids: Vec::new(),
                         });
+                        self.collections_open = true;
                         self.new_collection_name.clear();
                         self.show_new_collection_modal = false;
                         self.save_state();
@@ -4764,10 +4933,25 @@ impl SFXCraftApp {
 #[derive(Clone, Copy)]
 enum SidebarIcon {
     None,
+    Star,
     Dot(Color32),
     Folder,
     /// Expand progress `0.0` (`>`) to `1.0` (`v`), smoothly rotated.
     Chevron(f32),
+}
+
+/// Crisp 5-point outline star centered on `c` for the Starred sidebar row.
+fn paint_sidebar_star(p: &egui::Painter, c: Pos2, col: Color32) {
+    let outer = 5.2_f32;
+    let inner = 2.2_f32;
+    let pts: Vec<Pos2> = (0..10)
+        .map(|i| {
+            let r = if i % 2 == 0 { outer } else { inner };
+            let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::TAU / 10.0;
+            Pos2::new(c.x + r * angle.cos(), c.y + r * angle.sin())
+        })
+        .collect();
+    p.add(Shape::closed_line(pts, Stroke::new(1.25_f32, col)));
 }
 
 /// Crisp vector chevron matching `aw-chev` in the website, smoothly rotated from `>` (0.0) to `v` (1.0).
@@ -4861,6 +5045,197 @@ fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Respo
         p.rect_stroke(rect, r, Stroke::new(1.0_f32, border));
     }
     resp
+}
+
+/// Themed checkbox paired with a clickable label and optional hover tooltip.
+fn themed_checkbox_row(ui: &mut Ui, checked: &mut bool, label: &str, tooltip: &str, t: &UiTokens) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let box_resp = themed_checkbox(ui, checked, t);
+        let lbl_resp = ui.add(
+            egui::Label::new(RichText::new(label).size(FONT_BODY).color(t.text_primary))
+                .sense(Sense::click()),
+        );
+        if lbl_resp.clicked() {
+            *checked = !*checked;
+        }
+        if !tooltip.is_empty() {
+            box_resp.on_hover_text(tooltip);
+            lbl_resp.on_hover_text(tooltip);
+        }
+    });
+}
+
+fn append_unique_tag(tags: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    if !tags.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+        tags.push(trimmed.to_string());
+    }
+}
+
+/// Commit any non-empty pending draft text into the comma-separated tag list.
+fn commit_tag_draft(csv: &mut String, draft: &mut String) {
+    if draft.trim().is_empty() {
+        draft.clear();
+        return;
+    }
+    let mut tags: Vec<String> = csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    for part in draft.split(',') {
+        append_unique_tag(&mut tags, part);
+    }
+    *csv = tags.join(", ");
+    draft.clear();
+}
+
+/// Token-styled inline tag/pip input backed by a comma-separated string.
+/// Typing `,` or pressing `Enter` converts the draft into a removable badge; `Backspace`
+/// on an empty draft removes the last badge.
+fn render_tag_input(
+    ui: &mut Ui,
+    id: Id,
+    csv: &mut String,
+    draft: &mut String,
+    hint: &str,
+    width: f32,
+    t: &UiTokens,
+) {
+    let input_id = id.with("edit");
+    let focused = ui.memory(|m| m.has_focus(input_id));
+    let mut tags: Vec<String> = csv
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut dirty = false;
+    let draft_was_empty = draft.is_empty();
+
+    let border_col = if focused { t.focus_ring } else { t.border };
+    let frame_resp = Frame::none()
+        .fill(t.bg_surface)
+        .stroke(Stroke::new(1.0_f32, border_col))
+        .rounding(Rounding::same(RADIUS))
+        .inner_margin(Margin::symmetric(6.0, 4.0))
+        .show(ui, |ui| {
+            ui.set_min_width((width - 12.0).max(80.0));
+            ui.set_max_width((width - 12.0).max(80.0));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                let mut remove_idx: Option<usize> = None;
+                for (idx, tag) in tags.iter().enumerate() {
+                    Frame::none()
+                        .fill(t.bg_raised)
+                        .stroke(Stroke::new(1.0_f32, t.border))
+                        .rounding(Rounding::same(RADIUS_SM))
+                        .inner_margin(Margin::symmetric(6.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.label(RichText::new(tag).size(FONT_BODY).color(t.text_primary));
+                                let (xr, xresp) =
+                                    ui.allocate_exact_size(Vec2::splat(12.0), Sense::click());
+                                let xcol = if xresp.hovered() {
+                                    t.text_bright
+                                } else {
+                                    t.text_muted
+                                };
+                                let c = xr.center();
+                                let d = 2.8;
+                                ui.painter().line_segment(
+                                    [Pos2::new(c.x - d, c.y - d), Pos2::new(c.x + d, c.y + d)],
+                                    Stroke::new(1.3_f32, xcol),
+                                );
+                                ui.painter().line_segment(
+                                    [Pos2::new(c.x + d, c.y - d), Pos2::new(c.x - d, c.y + d)],
+                                    Stroke::new(1.3_f32, xcol),
+                                );
+                                if xresp.clicked() {
+                                    remove_idx = Some(idx);
+                                }
+                            });
+                        });
+                }
+                if let Some(idx) = remove_idx {
+                    tags.remove(idx);
+                    dirty = true;
+                }
+
+                let edit_hint = if tags.is_empty() { hint } else { "Add..." };
+                let edit_w = if tags.is_empty() {
+                    (width - 20.0).max(120.0)
+                } else {
+                    64.0
+                };
+                let edit_resp = ui.add(
+                    egui::TextEdit::singleline(draft)
+                        .id(input_id)
+                        .frame(false)
+                        .hint_text(RichText::new(edit_hint).size(FONT_BODY).color(t.text_muted))
+                        .font(FontId::proportional(FONT_BODY))
+                        .desired_width(edit_w),
+                );
+
+                // Auto-populate badges when a comma is typed or pasted.
+                if draft.contains(',') {
+                    let trailing_comma = draft.ends_with(',');
+                    let parts: Vec<String> = draft.split(',').map(|s| s.to_string()).collect();
+                    let commit_count = if trailing_comma {
+                        parts.len()
+                    } else {
+                        parts.len().saturating_sub(1)
+                    };
+                    for part in &parts[..commit_count] {
+                        append_unique_tag(&mut tags, part);
+                    }
+                    *draft = if trailing_comma {
+                        String::new()
+                    } else {
+                        parts.last().cloned().unwrap_or_default()
+                    };
+                    dirty = true;
+                    edit_resp.request_focus();
+                }
+
+                // Enter commits the current draft into a badge and keeps focus for the next tag.
+                if edit_resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    if !draft.trim().is_empty() {
+                        append_unique_tag(&mut tags, draft);
+                        draft.clear();
+                        dirty = true;
+                    }
+                    edit_resp.request_focus();
+                } else if edit_resp.lost_focus() && !draft.trim().is_empty() {
+                    append_unique_tag(&mut tags, draft);
+                    draft.clear();
+                    dirty = true;
+                }
+
+                // Backspace on an empty draft removes the last badge.
+                if edit_resp.has_focus()
+                    && draft_was_empty
+                    && draft.is_empty()
+                    && ui.input(|i| i.key_pressed(Key::Backspace))
+                    && !tags.is_empty()
+                {
+                    tags.pop();
+                    dirty = true;
+                }
+            });
+        });
+
+    if frame_resp.response.interact(Sense::click()).clicked() {
+        ui.memory_mut(|m| m.request_focus(input_id));
+    }
+
+    if dirty {
+        *csv = tags.join(", ");
+    }
 }
 
 /// Right-aligned modal action row: primary (accent) at the far right, secondary to its left.
@@ -4961,6 +5336,15 @@ fn sidebar_row_resp(
     let mut x = rect.left() + 8.0;
     match icon {
         SidebarIcon::None => {}
+        SidebarIcon::Star => {
+            let icon_col = if selected || resp.hovered() {
+                t.text_bright
+            } else {
+                t.text_muted
+            };
+            paint_sidebar_star(ui.painter(), Pos2::new(x + 4.0, rect.center().y), icon_col);
+            x += 16.0;
+        }
         SidebarIcon::Dot(c) => {
             ui.painter()
                 .circle_filled(Pos2::new(x + 4.0, rect.center().y), 4.5, c);
@@ -5005,7 +5389,17 @@ fn sidebar_row_resp(
     job.wrap.break_anywhere = true;
     job.wrap.overflow_character = Some('…');
     let galley = ui.fonts(|f| f.layout_job(job));
-    let text_pos = Pos2::new(x, rect.center().y - galley.size().y / 2.0);
+    // Optically center the font's cap-height on the row midline so Segoe UI's extra top
+    // leading doesn't push labels below their accompanying vector icons.
+    let cap_bounds = ui
+        .fonts(|f| f.layout_no_wrap("H".to_string(), FontId::proportional(12.5), text_col))
+        .mesh_bounds;
+    let text_y = if cap_bounds.is_finite() {
+        (rect.center().y - cap_bounds.center().y).round()
+    } else {
+        rect.center().y - galley.size().y / 2.0
+    };
+    let text_pos = Pos2::new(x, text_y);
     ui.painter()
         .with_clip_rect(rect)
         .galley(text_pos, galley, text_col);
@@ -5486,7 +5880,7 @@ mod search_tests {
     }
 }
 
-/// m:ss.subsec clock (audioEditorView.py:998-1029).
+/// Format seconds as an m:ss.cc clock.
 fn format_clock(secs: f32) -> String {
     let secs = secs.max(0.0);
     let m = (secs / 60.0).floor() as u32;
@@ -5500,16 +5894,13 @@ enum PlayIcon {
     Rewind,
     Options,
     FindSimilar,
-    PlaceIt,
-    ShapeIt,
-    CloudBridge,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum ButtonStyle {
-    /// objectName 'noStyle': icon only.
+    /// Icon only, no background fill.
     Bare,
-    /// 'playButton': circular, radius 18.
+    /// Circular button, radius 18.
     Round,
     /// Feature not built yet: dimmed, no click.
     Disabled,
@@ -5595,30 +5986,10 @@ fn paint_play_icon(p: &egui::Painter, c: Pos2, icon: PlayIcon, col: Color32) {
             p.circle_stroke(Pos2::new(c.x - 3.0, c.y), 4.5, st);
             p.circle_stroke(Pos2::new(c.x + 3.0, c.y), 4.5, st);
         }
-        PlayIcon::PlaceIt => {
-            p.circle_stroke(c, 3.0, st);
-            p.circle_stroke(c, 6.5, Stroke::new(1.0_f32, col));
-        }
-        PlayIcon::ShapeIt => {
-            let pts: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let t = i as f32 / 16.0;
-                    Pos2::new(
-                        c.x - 7.0 + t * 14.0,
-                        c.y - (t * std::f32::consts::TAU).sin() * 4.5,
-                    )
-                })
-                .collect();
-            p.add(Shape::line(pts, st));
-        }
-        PlayIcon::CloudBridge => {
-            p.circle_stroke(Pos2::new(c.x - 3.0, c.y + 1.0), 3.5, st);
-            p.circle_stroke(Pos2::new(c.x + 3.0, c.y - 1.0), 4.0, st);
-        }
     }
 }
 
-/// loopModeIcon: 8x8 badge pinned to the play button's bottom-right (audioEditorView.py:4100-4108).
+/// 8x8 loop badge pinned to the play button's bottom-right.
 fn paint_loop_badge(p: &egui::Painter, r: Rect, t: &UiTokens) {
     p.rect_filled(r, Rounding::same(RADIUS_XS), t.accent);
     p.circle_stroke(r.center(), 2.0, Stroke::new(1.0_f32, t.on_accent));

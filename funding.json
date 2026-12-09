@@ -1,0 +1,109 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.0.json",
+  "version": "v1.1.0",
+  "entity": {
+    "type": "organisation",
+    "role": "owner",
+    "name": "Paradigm Shifters",
+    "email": "hello@sfxcraft.co.uk",
+    "description": "Paradigm Shifters builds and maintains SFXCraft, free open-source creative software for sound effect discovery, management and creation. Funding supports engineering time, cross-platform testing, hosting and code signing.",
+    "webpageUrl": {
+      "url": "https://paradigmshifters.uk"
+    }
+  },
+  "projects": [
+    {
+      "guid": "sfxcraft",
+      "name": "SFXCraft",
+      "description": "Free, open-source creative software for sound effect discovery, management and creation, written in Rust. It runs natively on Windows, macOS and Linux, indexes local sound libraries in place without moving files, provides waveform and spectrogram inspection, pitch and speed shaping, built-in game-SFX synthesis, licence metadata tracking and a scriptable JSON control layer.",
+      "webpageUrl": {
+        "url": "https://sfxcraft.co.uk"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/Juris-S/SFXCraft"
+      },
+      "licenses": [
+        "spdx:AGPL-3.0-only"
+      ],
+      "tags": [
+        "audio",
+        "sound-effects",
+        "sfx",
+        "gamedev",
+        "desktop",
+        "rust",
+        "creative"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/Juris-S",
+        "description": "GitHub Sponsors: monthly or one-off, with no third-party platform fee."
+      },
+      {
+        "guid": "ko-fi",
+        "type": "payment-provider",
+        "address": "https://ko-fi.com/juriss",
+        "description": "Ko-fi: one-off tips or monthly support."
+      },
+      {
+        "guid": "patreon",
+        "type": "payment-provider",
+        "address": "https://www.patreon.com/cw/JurisSavos",
+        "description": "Patreon: monthly membership supporting ongoing development."
+      },
+      {
+        "guid": "buy-me-a-coffee",
+        "type": "payment-provider",
+        "address": "https://buymeacoffee.com/juris",
+        "description": "Buy Me a Coffee: quick one-off support."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "one-time-support",
+        "status": "active",
+        "name": "One-off support",
+        "description": "A one-time contribution of any amount towards SFXCraft development, testing and hosting.",
+        "amount": 0,
+        "currency": "GBP",
+        "frequency": "one-time",
+        "channels": [
+          "github-sponsors",
+          "ko-fi",
+          "buy-me-a-coffee"
+        ]
+      },
+      {
+        "guid": "monthly-supporter",
+        "status": "active",
+        "name": "Monthly supporter",
+        "description": "Recurring monthly support to fund ongoing feature work, cross-platform builds and maintenance.",
+        "amount": 5,
+        "currency": "GBP",
+        "frequency": "monthly",
+        "channels": [
+          "github-sponsors",
+          "ko-fi",
+          "patreon"
+        ]
+      },
+      {
+        "guid": "code-signing",
+        "status": "active",
+        "name": "Signed releases",
+        "description": "Annual Windows and macOS code-signing certificates and Apple Developer notarisation so downloads install without OS warnings.",
+        "amount": 1000,
+        "currency": "GBP",
+        "frequency": "yearly",
+        "channels": [
+          "github-sponsors"
+        ]
+      }
+    ]
+  }
+}

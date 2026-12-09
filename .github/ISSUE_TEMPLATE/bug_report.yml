@@ -1,0 +1,73 @@
+name: Report a problem
+description: Something went wrong, crashed, looked wrong, or didn't behave as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please search [existing issues](https://github.com/Juris-S/SFXCraft/issues?q=is%3Aissue) first.
+
+        **Have a fix?** Open the pull request now, with `Closes #` and this issue's number, rather than offering to fix it. No need to wait for a yes (see [CONTRIBUTING.md](https://github.com/Juris-S/SFXCraft/blob/main/CONTRIBUTING.md)).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem?
+      options:
+        - Crash or freeze
+        - Audio (playback, export, wrong sound)
+        - Search or library (folders, indexing, results)
+        - Layout or visual glitch
+        - Settings or saved state lost
+        - Performance (slow, high CPU or memory)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release number, or the commit hash if you built from source.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Web build
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: OS version
+      placeholder: "Windows 11 23H2, macOS 14.5, Ubuntu 24.04"
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: "I did X and saw Y. I expected Z."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a folder with ...
+        2. Search for ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: |
+        Anything that helps us see it: a screenshot, the terminal output if you started SFXCraft from a terminal, the file format involved (WAV, MP3, FLAC...), or a panic message.
+        Please do not attach anything private. Your `sfxcraft_state.json` lists your folder paths.
+      placeholder: Drag screenshots or logs here.

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Juris-S/SFXCraft/blob/main/SECURITY.md
+    about: Please report security problems privately by email, not in a public issue.
+  - name: Get help using SFXCraft
+    url: mailto:support@sfxcraft.co.uk
+    about: Questions about using the app go to support, not the issue tracker.
+  - name: How to contribute
+    url: https://github.com/Juris-S/SFXCraft/blob/main/CONTRIBUTING.md
+    about: Have a fix? Open the pull request together with the issue. For anything else, claim an issue before you build.

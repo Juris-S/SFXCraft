@@ -45,3 +45,12 @@ multiple-versions = "warn"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[advisories]
+# quick-xml 0.30 is pinned by zbus_xml via eframe 0.29 -> accesskit_unix (Linux only). It is
+# only used by the zbus-lockstep proc-macro at build time, on D-Bus XML shipped in the crate,
+# so neither advisory is reachable at runtime. Revisit when eframe is upgraded.
+ignore = [
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]

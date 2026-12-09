@@ -13,12 +13,12 @@ Free, open-source creative software for sound effect discovery, management and c
 ![Status](https://img.shields.io/badge/status-early%20development-aa3a14?style=flat-square)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web-333?style=flat-square)
 
-[Website](https://sfxcraft.co.uk) | [Features](#features) | [Workflow](#from-search-to-export) | [Get started](#get-started) | [Contributing](#contributing)
+[Website](https://sfxcraft.co.uk) | [Releases](https://github.com/Juris-S/SFXCraft/releases/latest) | [Features](#features) | [Workflow](#from-search-to-export) | [Get started](#get-started) | [Contributing](#contributing)
 
 </div>
 
 > [!IMPORTANT]
-> SFXCraft is in early development. There are no release builds yet, and features and file formats may change. Builds will be published here with the first release.
+> SFXCraft is in early development, and features and file formats may change. Prebuilt binaries for Windows, macOS and Linux are available on the [Releases](https://github.com/Juris-S/SFXCraft/releases/latest) page.
 
 ---
 

@@ -13,7 +13,7 @@ const SCROLL_SECS: f64 = 0.3; // scroll animation 300ms OutQuad
 const SLIDE_SECS: f64 = 0.2; // removal slide 200ms InOutCubic
 
 #[derive(Clone, Copy)]
-enum TabAction {
+pub(super) enum TabAction {
     AddRight(usize),
     Duplicate(usize),
     Reload,
@@ -210,7 +210,7 @@ impl SFXCraftApp {
         }
     }
 
-    fn apply_tab_action(&mut self, action: TabAction, now: f64) {
+    pub(super) fn apply_tab_action(&mut self, action: TabAction, now: f64) {
         match action {
             TabAction::AddRight(i) => {
                 self.insert_tab(i + 1, ViewKind::Home, "Home".into(), String::new());

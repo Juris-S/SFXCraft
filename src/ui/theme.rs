@@ -8,7 +8,7 @@ use egui::{Color32, FontId, Rounding, Shadow, Stroke, Vec2};
 use sfxcraft_core::AppTheme;
 use std::collections::BTreeMap;
 
-use super::{FONT_BODY, FONT_SMALL, FONT_TITLE};
+use super::{FONT_BODY, FONT_SMALL, FONT_TITLE, RADIUS, RADIUS_MD, RADIUS_NONE};
 
 const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     let pr = ((r as u16 * a as u16 + 127) / 255) as u8;
@@ -243,7 +243,11 @@ pub fn apply_theme_visuals(ctx: &egui::Context, theme: AppTheme) {
     style.visuals = egui::Visuals::dark();
     style.visuals.panel_fill = t.bg_main;
     style.visuals.window_fill = t.bg_menu;
-    style.visuals.menu_rounding = Rounding::same(if theme == AppTheme::Orange { 6.0 } else { 0.0 });
+    style.visuals.menu_rounding = Rounding::same(if theme == AppTheme::Orange {
+        RADIUS_MD
+    } else {
+        RADIUS_NONE
+    });
     style.visuals.window_stroke = if theme == AppTheme::Orange {
         Stroke::new(1.0_f32, t.border)
     } else {
@@ -296,7 +300,7 @@ pub fn apply_theme_visuals(ctx: &egui::Context, theme: AppTheme) {
     style.visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, t.text_bright);
     style.visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, t.accent);
 
-    let r = Rounding::same(4.0);
+    let r = Rounding::same(RADIUS);
     style.visuals.widgets.inactive.rounding = r;
     style.visuals.widgets.hovered.rounding = r;
     style.visuals.widgets.active.rounding = r;

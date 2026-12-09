@@ -2,7 +2,7 @@
 //! cached on disk (`sfxcraft_index.json`), so launch shows the previous index at once
 //! and only new or changed files are re-probed.
 
-use super::SFXCraftApp;
+use super::{SFXCraftApp, RADIUS_MD};
 use egui::{Frame, Id, Margin, RichText, Rounding, Stroke, Vec2};
 use sfxcraft_audio::{scan_local_folder_cached, CachedEntry, ScanCache};
 use sfxcraft_core::SoundItem;
@@ -170,7 +170,7 @@ impl SFXCraftApp {
             .show(ctx, |ui| {
                 Frame::none()
                     .fill(t.bg_toast)
-                    .rounding(Rounding::same(6.0))
+                    .rounding(Rounding::same(RADIUS_MD))
                     .stroke(Stroke::new(1.0_f32, t.border))
                     .inner_margin(Margin::symmetric(10.0, 5.0))
                     .show(ui, |ui| {

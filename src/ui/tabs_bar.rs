@@ -564,8 +564,11 @@ impl SFXCraftApp {
                 ui.painter().galley(text_pos, galley, text_col);
                 if show_close {
                     if close_hover {
-                        ui.painter()
-                            .rect_filled(close_rect, Rounding::same(3.0), t.overlay_hover);
+                        ui.painter().rect_filled(
+                            close_rect,
+                            Rounding::same(RADIUS_SM),
+                            t.overlay_hover,
+                        );
                     }
                     paint_cross(ui, close_rect, t.text_primary);
                 }

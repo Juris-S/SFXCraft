@@ -13,6 +13,8 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 license = "AGPL-3.0-only"
+repository = "https://github.com/Juris-S/SFXCraft"
+homepage = "https://sfxcraft.co.uk"
 
 [package]
 name = "sfxcraft"
@@ -20,6 +22,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 sfxcraft-core = { path = "crates/sfxcraft-core" }

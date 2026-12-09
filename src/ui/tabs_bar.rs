@@ -1,10 +1,10 @@
-//! Tabs strip per tabsUI.py:35-1012 (SURFACE_INVENTORY.md, "tabs bar").
+//! Tabs strip widget and tab management actions.
 //!
-//! Cited metrics: TabButton 142x32, MaxTabs 12, strip background
+//! Layout metrics: tab button 142x32, max 12 tabs, strip background
 //! rgba(255,255,255,0.04) radius 4, tab opacities 0.08 / 0.12 / 0.16, scroll and
 //! side buttons square 32x32,
-//! scroll animation 300ms OutQuad, vertical dropdown 180 wide on #282828.
-//! The icon art is unrecovered, so glyphs are painter-drawn.
+//! scroll animation 300ms OutQuad, vertical dropdown 180 wide.
+//! Icons are painter-drawn.
 
 use super::*;
 use egui::{Order, Response, UiBuilder};
@@ -135,7 +135,7 @@ fn side_button(ui: &mut Ui, rect: Rect, id: Id, tip: &str, t: &UiTokens) -> Resp
 }
 
 impl SFXCraftApp {
-    /// Window-level tab shortcuts (mainWindow.py:75-103, 325-330): Ctrl+T add,
+    /// Window-level tab shortcuts: Ctrl+T add,
     /// Ctrl+W close, Ctrl+Tab and Ctrl+Shift+Tab cycle, Ctrl+1..9 choose, F5 reload.
     pub fn handle_tab_shortcuts(&mut self, ctx: &egui::Context, now: f64) {
         use egui::Modifiers;

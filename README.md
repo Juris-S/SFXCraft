@@ -13,7 +13,7 @@ Free, open-source creative software for sound effect discovery, management and c
 ![Status](https://img.shields.io/badge/status-early%20development-aa3a14?style=flat-square)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web-333?style=flat-square)
 
-[Website](https://sfxcraft.co.uk) | [Releases](https://github.com/Juris-S/SFXCraft/releases/latest) | [Features](#features) | [Workflow](#from-search-to-export) | [Get started](#get-started) | [Contributing](#contributing)
+[Website](https://sfxcraft.co.uk) | [Releases](https://github.com/Juris-S/SFXCraft/releases/latest) | [Screenshots](#screenshots) | [Features](#features) | [Workflow](#from-search-to-export) | [Get started](#get-started) | [Contributing](#contributing)
 
 </div>
 
@@ -21,6 +21,13 @@ Free, open-source creative software for sound effect discovery, management and c
 > SFXCraft is in early development, and features and file formats may change. Prebuilt binaries for Windows, macOS and Linux are available on the [Releases](https://github.com/Juris-S/SFXCraft/releases/latest) page.
 
 ---
+
+## Screenshots
+
+<table>
+<tr><td align="center" width="50%"><img src="docs/screenshots/home.png" alt="Home" width="100%"><br><sub><b>Home</b></sub></td><td align="center" width="50%"><img src="docs/screenshots/player.png" alt="Library" width="100%"><br><sub><b>Library</b></sub></td></tr>
+<tr><td align="center" width="50%"><img src="docs/screenshots/collections.png" alt="Collections" width="100%"><br><sub><b>Collections</b></sub></td><td align="center" width="50%"><img src="docs/screenshots/appearance-blue.png" alt="Settings" width="100%"><br><sub><b>Settings</b></sub></td></tr>
+</table>
 
 ## Why SFXCraft
 
@@ -116,8 +123,6 @@ SFXCraft follows the shared SFXCraft design system, also used by the [website](h
 - **Independent:** built in the open by independent developers, with no lock-in.
 - **Purposeful:** every control earns its place. Compact where you work, calm where you read.
 
-The logo is an impact wave: silence, a hit, then a decaying ring-out. Its geometry and how to regenerate the icon files are in [assets/ICON.md](assets/ICON.md).
-
 ## Contributing
 
 Contributions are welcome: code, documentation, sounds, tests and translations. Before your first pull request, read the [Contributor Licence Agreement](CLA.md). You keep copyright in your contributions, and you sign once by commenting on your pull request.
@@ -139,4 +144,3 @@ The "SFXCraft" name and logos are trademarks of Paradigm Shifters (<https://para
 - Website: [sfxcraft.co.uk](https://sfxcraft.co.uk)
 - Contact: [hello@sfxcraft.co.uk](mailto:hello@sfxcraft.co.uk)
 - Support: [support@sfxcraft.co.uk](mailto:support@sfxcraft.co.uk)
-- Source: [github.com/Juris-S/SFXCraft](https://github.com/Juris-S/SFXCraft)

@@ -352,7 +352,7 @@ impl SFXCraftApp {
             index_announce: false,
             shot_scene: initial_view
                 .clone()
-                .filter(|v| v.starts_with("player") || v.ends_with("-blue")),
+                .filter(|v| v == "collections" || v.starts_with("player") || v.ends_with("-blue")),
             screenshot_path,
             frame_count: 0,
             screenshot_requested: false,
@@ -420,6 +420,28 @@ impl SFXCraftApp {
             2 => {
                 if scene.ends_with("-blue") {
                     self.settings.theme = AppTheme::ModernBlue;
+                }
+                if scene == "collections" {
+                    // Demo collections so the README screenshot is not an empty grid.
+                    let ids: Vec<String> = self.sounds.iter().map(|s| s.id.clone()).collect();
+                    let demo: [(&str, [u8; 3], usize); 5] = [
+                        ("UI Clicks", [255, 120, 73], 12),
+                        ("Tool Sounds", [214, 158, 46], 9),
+                        ("Sci-Fi Ambience", [68, 147, 248], 14),
+                        ("Pickups & Coins", [86, 196, 120], 7),
+                        ("Boss Battle", [190, 80, 120], 11),
+                    ];
+                    self.collections = demo
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (name, color, n))| UserCollection {
+                            id: format!("demo_{}", i + 1),
+                            name: name.to_string(),
+                            color: *color,
+                            sound_ids: ids.iter().cycle().skip(i * 3).take(*n).cloned().collect(),
+                        })
+                        .collect();
+                    self.collections_open = true;
                 }
                 if scene.starts_with("player") {
                     if let Some(id) = self.sounds.first().map(|s| s.id.clone()) {

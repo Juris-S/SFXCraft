@@ -135,6 +135,7 @@ pub struct SFXCraftApp {
     pub player_normal_h: f32,
     pub player_drag_h: Option<f32>,
     pub show_new_collection_modal: bool,
+    pub show_about_modal: bool,
     pub new_collection_name: String,
     pub new_collection_color_idx: usize,
     pub status_toast: Option<(String, f64)>,
@@ -296,6 +297,7 @@ impl SFXCraftApp {
             player_normal_h: PLAYER_NORMAL_H,
             player_drag_h: None,
             show_new_collection_modal: false,
+            show_about_modal: false,
             new_collection_name: String::new(),
             new_collection_color_idx: 0,
             status_toast: None,
@@ -1087,6 +1089,10 @@ impl SFXCraftApp {
             self.render_new_collection_modal(ctx, now);
         }
 
+        if self.show_about_modal {
+            self.render_about_modal(ctx, now);
+        }
+
         self.render_index_indicator(ctx);
         self.render_rename_dialog(ctx, now);
         self.render_tab_group_dialogs(ctx, now);
@@ -1275,10 +1281,28 @@ impl SFXCraftApp {
                     .color(t.text_primary),
                 |ui| {
                     Self::menu_item_visuals(ui, &t);
-                    ui.label(RichText::new("SFXCraft - Desktop Sound Effects Browser").strong());
                     ui.label(
                         "Space: Play/Pause | Up/Down: Browse | S: Star | L: Loop | R: Reverse",
                     );
+                    ui.separator();
+                    if ui.button("Report a Problem").clicked() {
+                        ui.close_menu();
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(ISSUES_URL));
+                    }
+                    if ui.button("Support & Contact").clicked() {
+                        ui.close_menu();
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(SUPPORT_URL));
+                    }
+                    if ui.button("Copy Diagnostics").clicked() {
+                        ui.close_menu();
+                        ui.ctx().copy_text(diagnostics_text());
+                        self.set_toast("Diagnostics copied".to_string(), now);
+                    }
+                    ui.separator();
+                    if ui.button("About SFXCraft").clicked() {
+                        ui.close_menu();
+                        self.show_about_modal = true;
+                    }
                 },
             );
         });
@@ -4286,6 +4310,41 @@ impl SFXCraftApp {
         });
     }
 
+    fn render_about_modal(&mut self, ctx: &egui::Context, now: f64) {
+        let t = self.tokens();
+        let mut open = true;
+        egui::Window::new("About SFXCraft")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(MODAL_W);
+                ui.label(
+                    RichText::new("SFXCraft")
+                        .size(FONT_TITLE)
+                        .color(t.text_bright),
+                );
+                ui.label(RichText::new("Desktop sound effects browser").color(t.text_muted));
+                ui.add_space(8.0);
+                for line in diagnostics_text().lines() {
+                    ui.label(RichText::new(line).size(FONT_BODY).color(t.text_primary));
+                }
+                ui.add_space(12.0);
+                let (copy, close) = modal_actions(ui, &t, "Copy diagnostics", "Close");
+                if copy {
+                    ui.ctx().copy_text(diagnostics_text());
+                    self.set_toast("Diagnostics copied".to_string(), now);
+                }
+                if close {
+                    self.show_about_modal = false;
+                }
+            });
+        if !open {
+            self.show_about_modal = false;
+        }
+    }
+
     fn render_new_collection_modal(&mut self, ctx: &egui::Context, now: f64) {
         let t = self.tokens();
         let palette: [[u8; 3]; 6] = [
@@ -4455,6 +4514,20 @@ fn themed_checkbox(ui: &mut Ui, checked: &mut bool, t: &UiTokens) -> egui::Respo
 
 /// Right-aligned modal action row: primary (accent) at the far right, secondary to its left.
 /// Returns `(primary_clicked, secondary_clicked)`.
+const ISSUES_URL: &str = "https://github.com/Juris-S/SFXCraft/issues/new/choose";
+const SUPPORT_URL: &str = "mailto:support@sfxcraft.co.uk";
+
+/// Version and platform details for bug reports. Contains no paths or personal data.
+fn diagnostics_text() -> String {
+    format!(
+        "Version: {}\nCommit: {}\nPlatform: {} ({})",
+        env!("CARGO_PKG_VERSION"),
+        env!("SFXCRAFT_GIT_HASH"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+}
+
 fn modal_actions(ui: &mut Ui, t: &UiTokens, primary: &str, secondary: &str) -> (bool, bool) {
     let size = Vec2::new(MODAL_BTN_W, MODAL_BTN_H);
     let mut out = (false, false);

@@ -145,6 +145,7 @@ pub struct SFXCraftApp {
     pub show_about_modal: bool,
     pub show_shortcuts_modal: bool,
     pub always_on_top: bool,
+    pub show_reset_confirm: bool,
     pub new_collection_name: String,
     pub new_collection_color_idx: usize,
     pub status_toast: Option<(String, f64)>,
@@ -309,6 +310,7 @@ impl SFXCraftApp {
             show_about_modal: false,
             show_shortcuts_modal: false,
             always_on_top: false,
+            show_reset_confirm: false,
             new_collection_name: String::new(),
             new_collection_color_idx: 0,
             status_toast: None,
@@ -1098,6 +1100,9 @@ impl SFXCraftApp {
         if self.show_shortcuts_modal {
             self.render_shortcuts_modal(ctx);
         }
+        if self.show_reset_confirm {
+            self.render_reset_confirm(ctx, now);
+        }
 
         self.render_index_indicator(ctx);
         self.render_rename_dialog(ctx, now);
@@ -1443,6 +1448,48 @@ impl SFXCraftApp {
             egui::WindowLevel::Normal
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+    }
+
+    fn render_reset_confirm(&mut self, ctx: &egui::Context, now: f64) {
+        let t = self.tokens();
+        let mut open = true;
+        egui::Window::new("Reset Settings")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(MODAL_W);
+                ui.label(
+                    RichText::new("Reset all settings to their defaults?")
+                        .size(FONT_BODY)
+                        .color(t.text_primary),
+                );
+                ui.label(
+                    RichText::new("Stars, collections and local folders are not affected.")
+                        .size(FONT_BODY)
+                        .color(t.text_muted),
+                );
+                ui.add_space(12.0);
+                let (reset, cancel) = modal_actions(ui, &t, "Reset", "Cancel");
+                if reset {
+                    self.settings = AppSettings::default();
+                    apply_theme_visuals(ctx, self.settings.theme);
+                    self.applied_theme = Some(self.settings.theme);
+                    if self.always_on_top {
+                        self.toggle_always_on_top(ctx);
+                    }
+                    self.save_state();
+                    self.set_toast("Settings reset".to_string(), now);
+                    self.show_reset_confirm = false;
+                }
+                if cancel {
+                    self.show_reset_confirm = false;
+                }
+            });
+        if !open {
+            self.show_reset_confirm = false;
+        }
     }
 
     fn render_shortcuts_modal(&mut self, ctx: &egui::Context) {
@@ -2520,39 +2567,53 @@ impl SFXCraftApp {
             ViewKind::Settings(s) => s,
             _ => SettingsSection::Appearance,
         };
-        ui.label(
-            RichText::new("GENERAL")
-                .size(FONT_SMALL)
-                .color(t.text_muted)
-                .strong(),
-        );
-        for (sec, label) in [
-            (SettingsSection::Appearance, "Appearance / Themes"),
-            (SettingsSection::AudioDevice, "Audio Device"),
-            (SettingsSection::Playback, "Playback"),
-            (SettingsSection::Operation, "Operation"),
-            (SettingsSection::Waveform, "Waveform"),
-            (SettingsSection::Plugins, "Plugins (CLAP / VST3 / AU)"),
-            (SettingsSection::Export, "Export"),
-        ] {
-            if sidebar_row(ui, label, cur == sec, SidebarIcon::None, &t) {
-                self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
+        let groups: [(&str, &[(SettingsSection, &str)]); 3] = [
+            (
+                "GENERAL",
+                &[
+                    (SettingsSection::Appearance, "Appearance / Themes"),
+                    (SettingsSection::Accessibility, "Accessibility"),
+                    (SettingsSection::AudioDevice, "Audio Device"),
+                    (SettingsSection::Playback, "Playback"),
+                    (SettingsSection::Waveform, "Waveform"),
+                    (SettingsSection::ChannelSelector, "Channel Selector"),
+                    (SettingsSection::Search, "Search"),
+                    (SettingsSection::Operation, "Operation"),
+                    (SettingsSection::Export, "Export"),
+                    (SettingsSection::Plugins, "Plugins (CLAP / VST3 / AU)"),
+                ],
+            ),
+            (
+                "DATABASE",
+                &[
+                    (SettingsSection::LocalDatabase, "Local Database"),
+                    (SettingsSection::Columns, "Columns"),
+                    (SettingsSection::Ucs, "Universal Category System (UCS)"),
+                ],
+            ),
+            (
+                "APPLICATION",
+                &[
+                    (SettingsSection::Update, "Update"),
+                    (SettingsSection::Reset, "Reset Settings"),
+                ],
+            ),
+        ];
+        for (gi, (title, items)) in groups.iter().enumerate() {
+            if gi > 0 {
+                ui.add_space(12.0);
             }
-        }
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("DATABASE")
-                .size(FONT_SMALL)
-                .color(t.text_muted)
-                .strong(),
-        );
-        for (sec, label) in [
-            (SettingsSection::LocalDatabase, "Local Database"),
-            (SettingsSection::Columns, "Columns"),
-            (SettingsSection::Ucs, "Universal Category System (UCS)"),
-        ] {
-            if sidebar_row(ui, label, cur == sec, SidebarIcon::None, &t) {
-                self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
+            ui.label(
+                RichText::new(*title)
+                    .size(FONT_SMALL)
+                    .color(t.text_muted)
+                    .strong(),
+            );
+            for (sec, label) in items.iter() {
+                if sidebar_row(ui, label, cur == *sec, SidebarIcon::None, &t) {
+                    self.settings_filter.clear();
+                    self.navigate_current_tab(ViewKind::Settings(*sec), "Settings");
+                }
             }
         }
     }
@@ -4008,14 +4069,13 @@ impl SFXCraftApp {
 
         ui.add_space(16.0);
         let filter = self.settings_filter.trim().to_ascii_lowercase();
-        let show_all = !filter.is_empty();
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             let max_w = 620.0;
             ui.vertical_centered(|ui| {
                 ui.set_max_width(max_w);
                 ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
-                    if show_all || section == SettingsSection::Appearance {
+                    if section_shown(SettingsSection::Appearance, section, &filter) {
                         settings_header(ui, "Appearance / Themes", &t);
                         setting_row(ui, "Select Theme", &t, |ui| {
                             let mut next_theme = self.settings.theme;
@@ -4127,37 +4187,52 @@ impl SFXCraftApp {
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::Operation {
-                        settings_header(ui, "Operation", &t);
-                        setting_row(ui, "Restore tabs on login", &t, |ui| {
-                            let mut next = self.settings.restore_tabs;
-                            egui::ComboBox::from_id_salt("restore_tabs_combo")
-                                .selected_text(next.label())
-                                .width(280.0)
-                                .show_ui(ui, |ui| {
-                                    ui.visuals_mut().selection.stroke =
-                                        Stroke::new(1.0_f32, t.accent);
-                                    for mode in RestoreTabsMode::ALL {
-                                        if ui.selectable_label(next == mode, mode.label()).clicked()
-                                        {
-                                            next = mode;
-                                        }
-                                    }
-                                });
-                            if next != self.settings.restore_tabs {
-                                self.settings.restore_tabs = next;
-                                self.save_state();
+                    if section_shown(SettingsSection::Accessibility, section, &filter) {
+                        settings_header(ui, "Accessibility", &t);
+                        setting_row(ui, "File list font size", &t, |ui| {
+                            // Equal-size segments with centred text, so the active block's
+                            // padding is identical whichever option is selected.
+                            ui.spacing_mut().item_spacing.x = SEG_GAP;
+                            for (i, label) in ["Small", "Medium", "Large"].iter().enumerate() {
+                                let active = self.settings.file_list_font_size as usize == i;
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(SEG_W, SEG_H), Sense::click());
+                                let fill = if active {
+                                    t.accent
+                                } else if resp.hovered() {
+                                    t.bg_hover
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                ui.painter().rect_filled(rect, Rounding::same(RADIUS), fill);
+                                // egui centres on the font's line box, which sits ~1px low
+                                // for this font; nudge up so the glyphs look centred.
+                                ui.painter().text(
+                                    rect.center() - Vec2::new(0.0, TEXT_OPTICAL_NUDGE_Y),
+                                    egui::Align2::CENTER_CENTER,
+                                    *label,
+                                    FontId::proportional(FONT_BODY),
+                                    if active {
+                                        t.on_accent
+                                    } else {
+                                        t.text_secondary
+                                    },
+                                );
+                                if resp.clicked() {
+                                    self.settings.file_list_font_size = i as u8;
+                                    self.save_state();
+                                }
                             }
                         });
-                        setting_row(ui, "Tab groups", &t, |ui| {
-                            if ui.button("Manage tab groups…").clicked() {
-                                self.manage_groups_open = true;
+                        setting_row(ui, "File list grid lines", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.file_list_grid_lines, &t) {
+                                self.save_state();
                             }
                         });
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::AudioDevice {
+                    if section_shown(SettingsSection::AudioDevice, section, &filter) {
                         settings_header(ui, "Audio Device", &t);
                         setting_row(ui, "Audio backend", &t, |ui| {
                             ui.label(
@@ -4195,30 +4270,7 @@ impl SFXCraftApp {
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::Plugins {
-                        settings_header(ui, "Plugin Host (CLAP / VST3 / Audio Units)", &t);
-                        ui.label(
-                            RichText::new(format!(
-                                "Discovered {} audio plugins in standard system paths.",
-                                self.audio.plugins.len()
-                            ))
-                            .color(t.text_secondary),
-                        );
-                        ui.add_space(6.0);
-                        for plug in &mut self.audio.plugins {
-                            ui.horizontal(|ui| {
-                                pill_toggle(ui, &mut plug.enabled, &t);
-                                ui.label(
-                                    RichText::new(format!("[{}] {}", plug.format.label(), plug.name))
-                                        .color(t.text_primary)
-                                        .size(FONT_BODY),
-                                );
-                            });
-                        }
-                        ui.add_space(18.0);
-                    }
-
-                    if show_all || section == SettingsSection::Playback {
+                    if section_shown(SettingsSection::Playback, section, &filter) {
                         settings_header(ui, "Audio Player", &t);
                         setting_row(ui, "Audio player toolbar position", &t, |ui| {
                             ui.label(RichText::new("Below waveform").color(t.text_primary));
@@ -4277,7 +4329,7 @@ impl SFXCraftApp {
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::Waveform {
+                    if section_shown(SettingsSection::Waveform, section, &filter) {
                         settings_header(ui, "Waveform", &t);
                         setting_row(ui, "Show waveform", &t, |ui| {
                             if pill_toggle(ui, &mut self.settings.show_waveform, &t) {
@@ -4289,6 +4341,11 @@ impl SFXCraftApp {
                                 self.save_state();
                             }
                         });
+                        ui.add_space(18.0);
+                    }
+
+                    if section_shown(SettingsSection::ChannelSelector, section, &filter) {
+                        settings_header(ui, "Channel Selector", &t);
                         setting_row(ui, "Show channel selector", &t, |ui| {
                             if pill_toggle(ui, &mut self.settings.show_channel_selector, &t) {
                                 self.save_state();
@@ -4302,7 +4359,117 @@ impl SFXCraftApp {
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::Export {
+                    if section_shown(SettingsSection::Search, section, &filter) {
+                        settings_header(ui, "Search", &t);
+                        setting_row(ui, "Default search mode", &t, |ui| {
+                            let mut next = self.settings.search_mode;
+                            egui::ComboBox::from_id_salt("search_mode_combo")
+                                .selected_text(search_mode_label(next))
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for mode in [SearchMode::Balanced, SearchMode::Keywords] {
+                                        ui.selectable_value(&mut next, mode, search_mode_label(mode));
+                                    }
+                                });
+                            if next != self.settings.search_mode {
+                                self.settings.search_mode = next;
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Search in", &t, |ui| {
+                            let mut next = self.settings.search_in;
+                            egui::ComboBox::from_id_salt("search_in_combo")
+                                .selected_text(next.label())
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for scope in SearchIn::ALL {
+                                        ui.selectable_value(&mut next, scope, scope.label());
+                                    }
+                                });
+                            if next != self.settings.search_in {
+                                self.settings.search_in = next;
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Search bar size", &t, |ui| {
+                            let mut w = self.settings.search_bar_size;
+                            let name = match w.round() as i32 {
+                                420 => "Normal",
+                                510 => "Large",
+                                600 => "Extra large",
+                                _ => "Custom",
+                            };
+                            egui::ComboBox::from_id_salt("search_bar_size_combo")
+                                .selected_text(name)
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for (label, size) in
+                                        [("Normal", 420.0), ("Large", 510.0), ("Extra large", 600.0)]
+                                    {
+                                        ui.selectable_value(&mut w, size, label);
+                                    }
+                                });
+                            if w != self.settings.search_bar_size {
+                                self.settings.search_bar_size = w;
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Thesaurus", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.thesaurus, &t) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Smart sort", &t, |ui| {
+                            if pill_toggle(ui, &mut self.settings.smart_sort, &t) {
+                                self.save_state();
+                            }
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if section_shown(SettingsSection::Operation, section, &filter) {
+                        settings_header(ui, "Operation", &t);
+                        setting_row(ui, "Window always on top", &t, |ui| {
+                            let mut on = self.always_on_top;
+                            if pill_toggle(ui, &mut on, &t) {
+                                self.toggle_always_on_top(ui.ctx());
+                            }
+                        });
+                        setting_row(ui, "Restore tabs on login", &t, |ui| {
+                            let mut next = self.settings.restore_tabs;
+                            egui::ComboBox::from_id_salt("restore_tabs_combo")
+                                .selected_text(next.label())
+                                .width(280.0)
+                                .show_ui(ui, |ui| {
+                                    ui.visuals_mut().selection.stroke =
+                                        Stroke::new(1.0_f32, t.accent);
+                                    for mode in RestoreTabsMode::ALL {
+                                        if ui.selectable_label(next == mode, mode.label()).clicked()
+                                        {
+                                            next = mode;
+                                        }
+                                    }
+                                });
+                            if next != self.settings.restore_tabs {
+                                self.settings.restore_tabs = next;
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Tab groups", &t, |ui| {
+                            if ui.button("Manage tab groups…").clicked() {
+                                self.manage_groups_open = true;
+                            }
+                        });
+                        ui.add_space(18.0);
+                    }
+
+                    if section_shown(SettingsSection::Export, section, &filter) {
                         settings_header(ui, "Export", &t);
                         setting_row(ui, "Gain adjustment", &t, |ui| {
                             egui::ComboBox::from_id_salt("export_gain_combo")
@@ -4345,64 +4512,30 @@ impl SFXCraftApp {
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::Columns {
-                        settings_header(ui, "Columns", &t);
-                        egui::Grid::new("columns_grid")
-                            .num_columns(3)
-                            .spacing([28.0, 10.0])
-                            .show(ui, |ui| {
-                                for (i, col) in FileColumn::ALL.iter().enumerate() {
-                                    let mut on = self.settings.columns.has(*col);
-                                    col_toggle(ui, col.label(), &mut on, &t);
-                                    self.settings.columns.set(*col, on);
-                                    if i % 3 == 2 {
-                                        ui.end_row();
-                                    }
-                                }
-                            });
-                        ui.add_space(10.0);
-                        setting_row(ui, "File list font size", &t, |ui| {
-                            // Equal-size segments with centred text, so the active block's
-                            // padding is identical whichever option is selected.
-                            ui.spacing_mut().item_spacing.x = SEG_GAP;
-                            for (i, label) in ["Small", "Medium", "Large"].iter().enumerate() {
-                                let active = self.settings.file_list_font_size as usize == i;
-                                let (rect, resp) =
-                                    ui.allocate_exact_size(Vec2::new(SEG_W, SEG_H), Sense::click());
-                                let fill = if active {
-                                    t.accent
-                                } else if resp.hovered() {
-                                    t.bg_hover
-                                } else {
-                                    Color32::TRANSPARENT
-                                };
-                                ui.painter().rect_filled(rect, Rounding::same(RADIUS), fill);
-                                // egui centres on the font's line box, which sits ~1px low
-                                // for this font; nudge up so the glyphs look centred.
-                                ui.painter().text(
-                                    rect.center() - Vec2::new(0.0, TEXT_OPTICAL_NUDGE_Y),
-                                    egui::Align2::CENTER_CENTER,
-                                    *label,
-                                    FontId::proportional(FONT_BODY),
-                                    if active {
-                                        t.on_accent
-                                    } else {
-                                        t.text_secondary
-                                    },
+                    if section_shown(SettingsSection::Plugins, section, &filter) {
+                        settings_header(ui, "Plugin Host (CLAP / VST3 / Audio Units)", &t);
+                        ui.label(
+                            RichText::new(format!(
+                                "Discovered {} audio plugins in standard system paths.",
+                                self.audio.plugins.len()
+                            ))
+                            .color(t.text_secondary),
+                        );
+                        ui.add_space(6.0);
+                        for plug in &mut self.audio.plugins {
+                            ui.horizontal(|ui| {
+                                pill_toggle(ui, &mut plug.enabled, &t);
+                                ui.label(
+                                    RichText::new(format!("[{}] {}", plug.format.label(), plug.name))
+                                        .color(t.text_primary)
+                                        .size(FONT_BODY),
                                 );
-                                if resp.clicked() {
-                                    self.settings.file_list_font_size = i as u8;
-                                    self.save_state();
-                                }
-                            }
-                        });
-                        setting_row(ui, "File list grid lines", &t, |ui| {
-                            pill_toggle(ui, &mut self.settings.file_list_grid_lines, &t);
-                        });
+                            });
+                        }
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::LocalDatabase {
+                    if section_shown(SettingsSection::LocalDatabase, section, &filter) {
                         settings_header(ui, "Local Database", &t);
                         ui.label(
                             RichText::new(format!(
@@ -4443,23 +4576,31 @@ impl SFXCraftApp {
                             self.remove_local_folder(i, now);
                         }
                         ui.add_space(8.0);
-                        ui.spacing_mut().button_padding = Vec2::new(16.0, 6.0);
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Add Local Folder").color(t.on_accent),
-                                )
-                                .fill(t.accent)
-                                .rounding(Rounding::same(RADIUS)),
-                            )
-                            .clicked()
-                        {
+                        if accent_button(ui, &t, "Add Local Folder") {
                             self.add_local_folder_dialog(now);
                         }
                         ui.add_space(18.0);
                     }
 
-                    if show_all || section == SettingsSection::Ucs {
+                    if section_shown(SettingsSection::Columns, section, &filter) {
+                        settings_header(ui, "Columns", &t);
+                        egui::Grid::new("columns_grid")
+                            .num_columns(3)
+                            .spacing([28.0, 10.0])
+                            .show(ui, |ui| {
+                                for (i, col) in FileColumn::ALL.iter().enumerate() {
+                                    let mut on = self.settings.columns.has(*col);
+                                    col_toggle(ui, col.label(), &mut on, &t);
+                                    self.settings.columns.set(*col, on);
+                                    if i % 3 == 2 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        ui.add_space(18.0);
+                    }
+
+                    if section_shown(SettingsSection::Ucs, section, &filter) {
                         settings_header(ui, "Universal Category System (UCS)", &t);
                         ui.label(
                             RichText::new("SFXCraft supports UCS v8.2.1 category codes on built-in and exported files.")
@@ -4468,6 +4609,52 @@ impl SFXCraftApp {
                         setting_row(ui, "Force UCS naming structure on export", &t, |ui| {
                             pill_toggle(ui, &mut self.settings.force_ucs_naming, &t);
                         });
+                        ui.add_space(18.0);
+                    }
+
+                    if section_shown(SettingsSection::Update, section, &filter) {
+                        settings_header(ui, "Update", &t);
+                        ui.label(
+                            RichText::new(format!("SFXCraft version: {}", env!("CARGO_PKG_VERSION")))
+                                .size(FONT_H2)
+                                .color(t.text_secondary),
+                        );
+                        ui.add_space(6.0);
+                        if accent_button(ui, &t, "Check for Updates") {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(RELEASES_URL));
+                        }
+                        ui.add_space(18.0);
+                    }
+
+                    if section_shown(SettingsSection::Reset, section, &filter) {
+                        settings_header(ui, "Reset Settings", &t);
+                        ui.label(
+                            RichText::new(
+                                "Reset all SFXCraft settings on this computer. Stars, collections and local folders are kept.",
+                            )
+                            .size(FONT_H2)
+                            .color(t.text_secondary),
+                        );
+                        ui.add_space(6.0);
+                        if accent_button(ui, &t, "Reset Settings") {
+                            self.show_reset_confirm = true;
+                        }
+                        ui.add_space(18.0);
+                    }
+
+                    if !filter.is_empty()
+                        && !ALL_SETTINGS_SECTIONS
+                            .iter()
+                            .any(|&s| section_shown(s, section, &filter))
+                    {
+                        ui.label(
+                            RichText::new(format!(
+                                "No settings matching \"{}\".",
+                                self.settings_filter.trim()
+                            ))
+                            .size(FONT_H2)
+                            .color(t.text_muted),
+                        );
                     }
                 });
             });
@@ -4699,6 +4886,7 @@ const SHORTCUTS: &[(&str, &str)] = &[
     ("F5", "Reload tab"),
     ("Ctrl+Shift+T", "Always on top"),
 ];
+const RELEASES_URL: &str = "https://github.com/Juris-S/SFXCraft/releases";
 const ISSUES_URL: &str = "https://github.com/Juris-S/SFXCraft/issues/new/choose";
 const SUPPORT_URL: &str = "mailto:support@sfxcraft.co.uk";
 
@@ -5086,6 +5274,111 @@ fn collection_sphere_card(
     resp.clicked()
 }
 
+const ALL_SETTINGS_SECTIONS: [SettingsSection; 15] = [
+    SettingsSection::Appearance,
+    SettingsSection::Accessibility,
+    SettingsSection::AudioDevice,
+    SettingsSection::Playback,
+    SettingsSection::Waveform,
+    SettingsSection::ChannelSelector,
+    SettingsSection::Search,
+    SettingsSection::Operation,
+    SettingsSection::Export,
+    SettingsSection::Plugins,
+    SettingsSection::LocalDatabase,
+    SettingsSection::Columns,
+    SettingsSection::Ucs,
+    SettingsSection::Update,
+    SettingsSection::Reset,
+];
+
+/// Search keywords per settings section: the section title plus its row labels.
+/// The settings filter shows only sections whose keywords contain the query.
+fn section_keywords(sec: SettingsSection) -> &'static [&'static str] {
+    match sec {
+        SettingsSection::Appearance => &[
+            "appearance",
+            "themes",
+            "theme",
+            "palette",
+            "collection artwork",
+        ],
+        SettingsSection::Accessibility => &["accessibility", "file list font size", "grid lines"],
+        SettingsSection::AudioDevice => {
+            &["audio device", "backend", "output device", "sample rate"]
+        }
+        SettingsSection::Playback => &[
+            "audio player",
+            "playback",
+            "autoplay",
+            "transient",
+            "pitch",
+            "zero crossing",
+            "loop",
+            "playhead",
+            "delay",
+        ],
+        SettingsSection::Waveform => &["waveform", "spectrogram"],
+        SettingsSection::ChannelSelector => &["channel selector", "channel"],
+        SettingsSection::Search => &[
+            "search",
+            "search mode",
+            "search in",
+            "search bar size",
+            "thesaurus",
+            "smart sort",
+        ],
+        SettingsSection::Operation => &["operation", "always on top", "restore tabs", "tab groups"],
+        SettingsSection::Export => &[
+            "export",
+            "gain",
+            "prefix",
+            "suffix",
+            "filename",
+            "underscore",
+            "ucs naming",
+        ],
+        SettingsSection::Plugins => &["plugin", "clap", "vst3", "audio units"],
+        SettingsSection::LocalDatabase => &["local database", "folders", "indexed", "removed"],
+        SettingsSection::Columns => &["columns", "column"],
+        SettingsSection::Ucs => &["universal category system", "ucs", "category"],
+        SettingsSection::Update => &["update", "version", "check for updates"],
+        SettingsSection::Reset => &["reset", "reset settings", "defaults"],
+    }
+}
+
+/// Without a filter only the sidebar-selected section shows; with one, every
+/// section whose keywords match the query shows, in sidebar order.
+fn section_shown(sec: SettingsSection, current: SettingsSection, filter: &str) -> bool {
+    if filter.is_empty() {
+        sec == current
+    } else {
+        section_keywords(sec).iter().any(|k| k.contains(filter))
+    }
+}
+
+fn search_mode_label(mode: SearchMode) -> &'static str {
+    match mode {
+        SearchMode::NaturalLanguage => "Natural language",
+        SearchMode::Balanced => "Balanced",
+        SearchMode::Keywords => "Keywords",
+    }
+}
+
+/// Accent-filled action button used on settings pages.
+fn accent_button(ui: &mut Ui, t: &UiTokens, label: &str) -> bool {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(16.0, 6.0);
+        ui.add(
+            egui::Button::new(RichText::new(label).color(t.on_accent))
+                .fill(t.accent)
+                .rounding(Rounding::same(RADIUS)),
+        )
+        .clicked()
+    })
+    .inner
+}
+
 fn settings_header(ui: &mut Ui, title: &str, t: &UiTokens) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(FONT_TITLE).color(t.text_primary));
@@ -5373,4 +5666,44 @@ fn strip_toggle(ui: &mut Ui, icon: StripIcon, on: &mut bool, tip: &str, t: &UiTo
         *on = !*on;
     }
     clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_filter_empty_shows_only_current() {
+        for &cur in &ALL_SETTINGS_SECTIONS {
+            for &sec in &ALL_SETTINGS_SECTIONS {
+                assert_eq!(section_shown(sec, cur, ""), sec == cur);
+            }
+        }
+    }
+
+    #[test]
+    fn settings_filter_matches_expected_sections() {
+        let matched: Vec<_> = ALL_SETTINGS_SECTIONS
+            .into_iter()
+            .filter(|&s| section_shown(s, SettingsSection::Appearance, "ucs"))
+            .collect();
+        assert_eq!(matched, vec![SettingsSection::Export, SettingsSection::Ucs]);
+
+        let none: Vec<_> = ALL_SETTINGS_SECTIONS
+            .into_iter()
+            .filter(|&s| section_shown(s, SettingsSection::Appearance, "nonexistent_xyz"))
+            .collect();
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn settings_keywords_are_non_empty_lowercase() {
+        for &sec in &ALL_SETTINGS_SECTIONS {
+            let kws = section_keywords(sec);
+            assert!(!kws.is_empty(), "empty keywords for {sec:?}");
+            for kw in kws {
+                assert_eq!(*kw, kw.to_ascii_lowercase(), "non-lowercase keyword: {kw}");
+            }
+        }
+    }
 }

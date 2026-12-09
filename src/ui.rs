@@ -4255,10 +4255,37 @@ impl SFXCraftApp {
                         );
                     });
                 });
+            // Dropdown: fuzzy-matched rows; picking one jumps to its section and row.
+            let suggestions = setting_suggestions(&self.settings_filter, 6);
+            if !suggestions.is_empty() {
+                ui.add_space(4.0);
+                Frame::none()
+                    .fill(t.bg_raised)
+                    .rounding(Rounding::same(RADIUS_LG))
+                    .inner_margin(Margin::symmetric(6.0, 4.0))
+                    .show(ui, |ui| {
+                        ui.set_width(240.0);
+                        for (sec, label) in suggestions {
+                            if sidebar_row(ui, label, false, SidebarIcon::None, &t) {
+                                let start = ui.input(|i| i.time);
+                                ui.ctx().data_mut(|d| {
+                                    d.insert_temp(
+                                        Id::new(SETTINGS_FOCUS_ID),
+                                        (label.to_string(), start, false),
+                                    )
+                                });
+                                self.settings_filter.clear();
+                                self.navigate_current_tab(ViewKind::Settings(sec), "Settings");
+                            }
+                        }
+                    });
+            }
         });
 
         ui.add_space(16.0);
         let filter = self.settings_filter.trim().to_ascii_lowercase();
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::new(SETTINGS_FIND_ID), filter.clone()));
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             let max_w = 620.0;
@@ -5808,8 +5835,117 @@ fn settings_header(ui: &mut Ui, title: &str, t: &UiTokens) {
     ui.add_space(10.0);
 }
 
+/// Every `setting_row` label by section. Drives Find suggestions and row
+/// filtering; `settings_row_table_covers_all_setting_rows` keeps it in sync.
+const SETTING_ROWS: &[(SettingsSection, &str)] = &[
+    (SettingsSection::Appearance, "Select Theme"),
+    (SettingsSection::Appearance, "Theme palette"),
+    (SettingsSection::Appearance, "Collection artwork"),
+    (SettingsSection::Appearance, "Artwork preview"),
+    (SettingsSection::Accessibility, "File list font size"),
+    (SettingsSection::Accessibility, "File list grid lines"),
+    (SettingsSection::AudioDevice, "Audio backend"),
+    (SettingsSection::AudioDevice, "Output device"),
+    (SettingsSection::AudioDevice, "Playback sample rate"),
+    (SettingsSection::Playback, "Audio player toolbar position"),
+    (SettingsSection::Playback, "Autoplay"),
+    (SettingsSection::Playback, "Start from first transient"),
+    (SettingsSection::Playback, "Reset pitch slider on new file"),
+    (SettingsSection::Playback, "Auto expand to zero crossing"),
+    (SettingsSection::Playback, "Loop"),
+    (
+        SettingsSection::Playback,
+        "Start playing on click in waveform",
+    ),
+    (
+        SettingsSection::Playback,
+        "Play from last playhead position",
+    ),
+    (SettingsSection::Playback, "Autoplay next file"),
+    (SettingsSection::Playback, "Delay autoplay"),
+    (SettingsSection::Waveform, "Show waveform"),
+    (SettingsSection::Waveform, "Show spectrogram"),
+    (SettingsSection::ChannelSelector, "Show channel selector"),
+    (
+        SettingsSection::ChannelSelector,
+        "Reset channel selector on new file",
+    ),
+    (SettingsSection::Search, "Default search mode"),
+    (SettingsSection::Search, "Search in"),
+    (SettingsSection::Search, "Search bar size"),
+    (SettingsSection::Search, "Thesaurus"),
+    (SettingsSection::Search, "Smart sort"),
+    (SettingsSection::Operation, "Window always on top"),
+    (SettingsSection::Operation, "Restore tabs on login"),
+    (SettingsSection::Operation, "Tab groups"),
+    (SettingsSection::Export, "Gain adjustment"),
+    (SettingsSection::Export, "Prefix filename"),
+    (SettingsSection::Export, "Suffix filename"),
+    (SettingsSection::Export, "Replace spaces with underscore"),
+    (SettingsSection::Export, "Force UCS naming on export"),
+    (SettingsSection::Ucs, "Force UCS naming structure on export"),
+];
+
+/// Lower is better. Substring hits rank by position; in-order subsequence
+/// hits rank after every substring hit.
+fn fuzzy_score(query: &str, text: &str) -> Option<usize> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return None;
+    }
+    let text = text.to_ascii_lowercase();
+    if let Some(pos) = text.find(&q) {
+        return Some(pos);
+    }
+    let mut chars = text.chars();
+    let mut span = 0;
+    for qc in q.chars().filter(|c| !c.is_whitespace()) {
+        span += chars.position(|c| c == qc)? + 1;
+    }
+    Some(1000 + span)
+}
+
+/// Best matching rows for the Find dropdown, best first.
+fn setting_suggestions(query: &str, limit: usize) -> Vec<(SettingsSection, &'static str)> {
+    let mut hits: Vec<_> = SETTING_ROWS
+        .iter()
+        .filter_map(|&(sec, label)| fuzzy_score(query, label).map(|s| (s, sec, label)))
+        .collect();
+    hits.sort_by_key(|&(s, _, label)| (s, label.len()));
+    hits.into_iter()
+        .take(limit)
+        .map(|(_, sec, label)| (sec, label))
+        .collect()
+}
+
+/// Rows hide when Find matches other rows in their section; a section shown
+/// only through its keywords keeps all of its rows.
+fn row_visible(label: &str, filter: &str) -> bool {
+    if filter.trim().is_empty() {
+        return true;
+    }
+    let Some(&(sec, _)) = SETTING_ROWS.iter().find(|&&(_, l)| l == label) else {
+        return true;
+    };
+    fuzzy_score(filter, label).is_some()
+        || !SETTING_ROWS
+            .iter()
+            .any(|&(s, l)| s == sec && fuzzy_score(filter, l).is_some())
+}
+
+const SETTINGS_FIND_ID: &str = "settings_find_query";
+const SETTINGS_FOCUS_ID: &str = "settings_focus_row";
+const SETTINGS_FOCUS_SECS: f64 = 1.5;
+
 fn setting_row(ui: &mut Ui, label: &str, t: &UiTokens, control: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
+    let query = ui
+        .ctx()
+        .data(|d| d.get_temp::<String>(Id::new(SETTINGS_FIND_ID)))
+        .unwrap_or_default();
+    if !row_visible(label, &query) {
+        return;
+    }
+    let row = ui.horizontal(|ui| {
         ui.allocate_ui_with_layout(
             Vec2::new(260.0, 24.0),
             Layout::left_to_right(Align::Center),
@@ -5821,6 +5957,33 @@ fn setting_row(ui: &mut Ui, label: &str, t: &UiTokens, control: impl FnOnce(&mut
         );
         control(ui);
     });
+    // Picked from the Find dropdown: scroll to this row once, then pulse an outline.
+    let focus_id = Id::new(SETTINGS_FOCUS_ID);
+    if let Some((target, start, scrolled)) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(String, f64, bool)>(focus_id))
+    {
+        if target == label {
+            let age = ui.input(|i| i.time) - start;
+            if age > SETTINGS_FOCUS_SECS {
+                ui.ctx()
+                    .data_mut(|d| d.remove::<(String, f64, bool)>(focus_id));
+            } else {
+                if !scrolled {
+                    ui.scroll_to_rect(row.response.rect, Some(Align::Center));
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(focus_id, (target, start, true)));
+                }
+                let fade = (1.0 - age / SETTINGS_FOCUS_SECS) as f32;
+                ui.painter().rect_stroke(
+                    row.response.rect.expand(2.0),
+                    Rounding::same(RADIUS),
+                    Stroke::new(1.0_f32, t.accent.gamma_multiply(fade)),
+                );
+                ui.ctx().request_repaint();
+            }
+        }
+    }
     ui.add_space(4.0);
 }
 
@@ -6087,6 +6250,44 @@ mod tests {
             .filter(|&s| section_shown(s, SettingsSection::Appearance, "nonexistent_xyz"))
             .collect();
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn settings_row_table_covers_all_setting_rows() {
+        let src = include_str!("ui.rs");
+        let needle = "setting_row(ui, \"";
+        let body = src.rsplit_once("#[cfg(test)]").unwrap().0;
+        let mut found = 0;
+        for chunk in body.split(needle).skip(1) {
+            let label = chunk.split('"').next().unwrap();
+            if label.is_empty() || label.contains('{') {
+                continue;
+            }
+            found += 1;
+            assert!(
+                SETTING_ROWS.iter().any(|&(_, l)| l == label),
+                "SETTING_ROWS missing {label:?}"
+            );
+        }
+        assert!(found >= SETTING_ROWS.len());
+    }
+
+    #[test]
+    fn settings_suggestions_rank_and_filter_rows() {
+        let top = setting_suggestions("autoplay", 6);
+        assert_eq!(top[0], (SettingsSection::Playback, "Autoplay"));
+        assert!(top.iter().all(|&(s, _)| s == SettingsSection::Playback));
+        assert_eq!(
+            setting_suggestions("thsrs", 3)[0].1,
+            "Thesaurus",
+            "subsequence match"
+        );
+        assert!(setting_suggestions("zzzz", 3).is_empty());
+        assert!(row_visible("Loop", ""));
+        assert!(!row_visible("Loop", "autoplay"));
+        assert!(row_visible("Autoplay", "autoplay"));
+        // Section reached only by keyword (no row match) keeps all its rows.
+        assert!(row_visible("Prefix filename", "defaults"));
     }
 
     #[test]

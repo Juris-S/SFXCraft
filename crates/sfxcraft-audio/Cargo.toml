@@ -17,6 +17,6 @@ claxon = "0.4"
 hound = "3.5"
 lewton = "0.10"
 rodio = { version = "0.19", default-features = false, features = ["wav", "vorbis", "mp3", "flac"] }
-symphonia = { version = "0.5", default-features = false, features = ["mp3"] }
+symphonia = { version = "0.6", default-features = false, features = ["mp3"] }
 walkdir = "2"
 rayon = "1.10"

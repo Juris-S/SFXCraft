@@ -22,23 +22,15 @@ body:
         - Something else
     validations:
       required: true
-  - type: input
-    id: version
+  - type: textarea
+    id: about
     attributes:
-      label: Version
-      description: The release number, or the commit hash if you built from source.
-      placeholder: "0.1.0"
-    validations:
-      required: true
-  - type: dropdown
-    id: platform
-    attributes:
-      label: Platform
-      options:
-        - Windows
-        - macOS
-        - Linux
-        - Web build
+      label: Version and platform
+      description: In SFXCraft, open Help, then Copy Diagnostics, and paste here. Built from source or on the web build? Give the commit hash and browser instead.
+      placeholder: |
+        Version: 0.1.0
+        Commit: abc1234
+        Platform: windows (x86_64)
     validations:
       required: true
   - type: input

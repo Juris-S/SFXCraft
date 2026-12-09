@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 mod avatars;
 mod indexer;
+mod shortcuts;
 mod tabs_bar;
 use tabs_bar::TabAction;
 mod theme;
@@ -69,7 +70,7 @@ const SEG_GAP: f32 = 4.0;
 /// egui centres text on the font line box, which sits ~1px low; nudge for optical centring.
 const TEXT_OPTICAL_NUDGE_Y: f32 = 1.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RowAction {
     ToggleStar,
     Reveal,
@@ -138,6 +139,7 @@ pub struct SFXCraftApp {
     pub match_exactly_draft: String,
     pub advanced_search_open: bool,
     pub settings_filter: String,
+    queued_shortcuts: Vec<shortcuts::Action>,
     pub show_waveform_panel: bool,
     /// Player pane: compact mode hides the waveform.
     pub player_compact: bool,
@@ -323,6 +325,7 @@ impl SFXCraftApp {
             match_exactly_draft: String::new(),
             advanced_search_open: false,
             settings_filter: String::new(),
+            queued_shortcuts: Vec::new(),
             show_waveform_panel: true,
             player_compact: false,
             player_normal_h: PLAYER_NORMAL_H,
@@ -938,107 +941,8 @@ impl SFXCraftApp {
             self.step_selection(1);
         }
 
-        // Ctrl+F focuses the search bar.
-        if ctx.input(|i| i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(Key::F)) {
-            ctx.memory_mut(|m| m.request_focus(Id::new("search_edit")));
-        }
-
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::T))
-        {
-            self.toggle_always_on_top(ctx);
-        }
-        self.handle_tab_shortcuts(ctx, now);
-
-        // Keyboard shortcuts (when not typing in a text box)
-        if !ctx.wants_keyboard_input() {
-            let mut action_play = false;
-            let mut action_step: i32 = 0;
-            let mut action_star = false;
-            let mut action_loop = false;
-            let mut action_rev = false;
-            let mut midi_note: Option<u8> = None;
-            let mut row_action: Option<RowAction> = None;
-            ctx.input(|i| {
-                let ctrl = i.modifiers.command;
-                let plain = !ctrl && !i.modifiers.alt;
-                if ctrl && i.modifiers.shift && i.key_pressed(Key::R) {
-                    row_action = Some(RowAction::Reveal);
-                } else if ctrl && i.modifiers.shift && i.key_pressed(Key::F) {
-                    row_action = Some(RowAction::BrowseFolder);
-                } else if ctrl && !i.modifiers.shift && i.key_pressed(Key::E) {
-                    row_action = Some(RowAction::Rename);
-                } else if ctrl && !i.modifiers.shift && i.key_pressed(Key::L) {
-                    row_action = Some(RowAction::Shuffle);
-                } else if plain && i.key_pressed(Key::Backspace) {
-                    row_action = Some(RowAction::Remove);
-                } else if plain && i.key_pressed(Key::F) {
-                    row_action = Some(RowAction::ToggleStar);
-                }
-                if i.key_pressed(Key::Space) {
-                    action_play = true;
-                }
-                if i.key_pressed(Key::ArrowDown) {
-                    action_step = 1;
-                }
-                if i.key_pressed(Key::ArrowUp) {
-                    action_step = -1;
-                }
-                if plain && i.key_pressed(Key::S) {
-                    action_star = true;
-                }
-                if plain && i.key_pressed(Key::L) {
-                    action_loop = true;
-                }
-                if plain && i.key_pressed(Key::R) {
-                    action_rev = true;
-                }
-                if i.key_pressed(Key::Num1) {
-                    midi_note = Some(55); // G3
-                } else if i.key_pressed(Key::Num2) {
-                    midi_note = Some(60); // C4
-                } else if i.key_pressed(Key::Num3) {
-                    midi_note = Some(64); // E4
-                } else if i.key_pressed(Key::Num4) {
-                    midi_note = Some(67); // G4
-                } else if i.key_pressed(Key::Num5) {
-                    midi_note = Some(72); // C5
-                }
-            });
-            if let Some(n) = midi_note {
-                self.trigger_midi_note(n, 110);
-            }
-            if let Some(act) = row_action {
-                // Shuffle works on the whole list; the rest need a selected row.
-                let target = if act == RowAction::Shuffle {
-                    Some(String::new())
-                } else {
-                    self.selected_sound_id.clone()
-                };
-                if let Some(id) = target {
-                    self.apply_row_action(&id, act, now);
-                }
-            }
-            if action_play {
-                self.toggle_play_pause();
-            }
-            if action_step != 0 {
-                self.step_selection(action_step);
-            }
-            if action_star {
-                if let Some(id) = self.selected_sound_id.clone() {
-                    if !self.starred_ids.remove(&id) {
-                        self.starred_ids.insert(id);
-                    }
-                    self.save_state();
-                }
-            }
-            if action_loop {
-                self.settings.loop_playback = !self.settings.loop_playback;
-            }
-            if action_rev {
-                self.reverse_playback = !self.reverse_playback;
-            }
-        }
+        // Global keyboard shortcuts: see ui/shortcuts.rs.
+        self.handle_shortcuts(ctx, now);
 
         // 1. Top Menu Bar
         egui::TopBottomPanel::top("menu_bar")
@@ -1775,6 +1679,14 @@ impl SFXCraftApp {
             // explicit Area because egui's popup builds its frame from the parent
             // style, which would paint the dark menu ring. The memory flag stays
             // the open state so Escape and row clicks keep working.
+            // Keyboard focus ring: the bar is a custom white frame around a frameless edit.
+            if ui.memory(|m| m.has_focus(edit_id)) {
+                ui.painter().rect_stroke(
+                    frame_ir.response.rect,
+                    Rounding::same(RADIUS),
+                    Stroke::new(2.0_f32, self.tokens().focus_ring),
+                );
+            }
             let suggestions = frame_ir.inner;
             if !suggestions.is_empty() && ui.memory(|m| m.is_popup_open(autocomplete_id)) {
                 let bar = frame_ir.response.rect;
@@ -1964,6 +1876,10 @@ impl SFXCraftApp {
             ui.painter()
                 .rect_filled(r, 0.0, Color32::from_rgb(235, 235, 235));
         }
+        // Keyboard focus ring, inset so the bar frame does not clip it.
+        if sr.has_focus() {
+            paint_focus_ring(ui, r.shrink(1.0), RADIUS, &t);
+        }
         // hasFilters tints the icon; otherwise 0.6 black on white.
         let tint = if has_filters {
             t.accent
@@ -2021,6 +1937,9 @@ impl SFXCraftApp {
             (t.bg_raised, Stroke::new(1.0_f32, t.border))
         };
         ui.painter().rect(r, Rounding::same(RADIUS_MD), bg, stroke);
+        if sr.has_focus() {
+            paint_focus_ring(ui, r.shrink(1.0), RADIUS_MD, &t);
+        }
         let (title_col, sub_col) = if active {
             (t.on_accent, t.on_accent_muted)
         } else if unavailable {
@@ -5931,6 +5850,15 @@ fn row_visible(label: &str, filter: &str) -> bool {
         || !SETTING_ROWS
             .iter()
             .any(|&(s, l)| s == sec && fuzzy_score(filter, l).is_some())
+}
+
+/// Keyboard focus ring for custom-painted widgets, whose egui default never draws.
+fn paint_focus_ring(ui: &Ui, rect: Rect, rounding: f32, t: &UiTokens) {
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(rounding),
+        Stroke::new(2.0_f32, t.focus_ring),
+    );
 }
 
 const SETTINGS_FIND_ID: &str = "settings_find_query";

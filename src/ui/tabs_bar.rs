@@ -135,48 +135,6 @@ fn side_button(ui: &mut Ui, rect: Rect, id: Id, tip: &str, t: &UiTokens) -> Resp
 }
 
 impl SFXCraftApp {
-    /// Window-level tab shortcuts: Ctrl+T add,
-    /// Ctrl+W close, Ctrl+Tab and Ctrl+Shift+Tab cycle, Ctrl+1..9 choose, F5 reload.
-    pub fn handle_tab_shortcuts(&mut self, ctx: &egui::Context, now: f64) {
-        use egui::Modifiers;
-        let (ctrl, shift) = (Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT);
-        let n = self.tabs.len();
-        let active = self.active_tab.min(n - 1);
-        let prev = ctx.input_mut(|i| i.consume_key(shift, Key::Tab));
-        let next = !prev && ctx.input_mut(|i| i.consume_key(ctrl, Key::Tab));
-        if prev {
-            self.active_tab = (active + n - 1) % n;
-        } else if next {
-            self.active_tab = (active + 1) % n;
-        }
-        if ctx.input_mut(|i| i.consume_key(ctrl, Key::T)) {
-            self.apply_tab_action(TabAction::AddRight(n - 1), now);
-        }
-        if ctx.input_mut(|i| i.consume_key(ctrl, Key::W)) {
-            self.apply_tab_action(TabAction::Close(active), now);
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
-            self.apply_tab_action(TabAction::Reload, now);
-        }
-        for (k, key) in [
-            Key::Num1,
-            Key::Num2,
-            Key::Num3,
-            Key::Num4,
-            Key::Num5,
-            Key::Num6,
-            Key::Num7,
-            Key::Num8,
-            Key::Num9,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if k < n && ctx.input_mut(|i| i.consume_key(ctrl, key)) {
-                self.active_tab = k;
-            }
-        }
-    }
     pub fn tab_limit_reached(&self) -> bool {
         self.tabs.len() >= TABS_MAX
     }

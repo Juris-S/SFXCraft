@@ -122,7 +122,7 @@ The logo is an impact wave: silence, a hit, then a decaying ring-out. Its geomet
 
 Contributions are welcome: code, documentation, sounds, tests and translations. Before your first pull request, read the [Contributor Licence Agreement](CLA.md). You keep copyright in your contributions, and you sign once by commenting on your pull request.
 
-Found a bug or have an idea? Open an issue.
+Found a bug or have an idea? [Open an issue](https://github.com/Juris-S/SFXCraft/issues/new/choose). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Questions about the project or licensing: [hello@sfxcraft.co.uk](mailto:hello@sfxcraft.co.uk). Help using SFXCraft: [support@sfxcraft.co.uk](mailto:support@sfxcraft.co.uk).
 

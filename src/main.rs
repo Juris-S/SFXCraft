@@ -5,6 +5,10 @@ mod ui;
 use ui::SFXCraftApp;
 
 impl eframe::App for SFXCraftApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.intercept_raw_input(raw_input);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(not(target_arch = "wasm32"))]
         self.apply_shot_scene(ctx);

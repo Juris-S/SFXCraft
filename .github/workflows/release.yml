@@ -21,7 +21,7 @@ jobs:
             bin: target/release/sfxcraft
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux audio/GUI deps
         if: runner.os == 'Linux'

@@ -557,15 +557,20 @@ impl Default for AppSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SettingsSection {
     Appearance,
+    Accessibility,
     AudioDevice,
     Playback,
-    Operation,
     Waveform,
-    Plugins,
+    ChannelSelector,
+    Search,
+    Operation,
     Export,
+    Plugins,
     LocalDatabase,
     Columns,
     Ucs,
+    Update,
+    Reset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

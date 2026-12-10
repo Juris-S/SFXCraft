@@ -1070,6 +1070,10 @@ impl SFXCraftApp {
 
         // 4. Left Sidebar (width depends on SidebarMode)
         let in_settings = matches!(self.current_tab().view, ViewKind::Settings(_));
+        // A saved NavOnly (mode is parked) falls back to the full sidebar.
+        if self.settings.sidebar_mode == SidebarMode::NavOnly && !SidebarMode::NAV_ONLY_ENABLED {
+            self.settings.sidebar_mode = SidebarMode::Main;
+        }
         let mode = self.settings.sidebar_mode;
         let mut panel = egui::SidePanel::left("left_sidebar").frame(
             Frame::new()
@@ -2406,24 +2410,34 @@ impl SFXCraftApp {
     /// Cycles the sidebar through its four display modes.
     fn render_sidebar_mode_toggle(&mut self, ui: &mut Ui, t: &UiTokens) {
         let mode = self.settings.sidebar_mode;
-        let clicked = if mode == SidebarMode::Minimized {
-            // Too narrow for sidebar_row's label (it would truncate to an ellipsis): centre a glyph.
-            let (rect, resp) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(rect, RADIUS, t.row_hover_bg);
-            }
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "\u{2194}",
-                FontId::proportional(FONT_BODY),
-                t.text_primary,
-            );
-            resp.on_hover_text("Sidebar mode: Minimized").clicked()
+        // A small glyph button, not a row: it must not read as a clickable library.
+        // Minimized centres it in the narrow rail; otherwise it sits at the right edge.
+        let size = Vec2::splat(24.0);
+        let (rect, resp) = if mode == SidebarMode::Minimized {
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::click())
         } else {
-            sidebar_row(ui, mode.label(), false, SidebarIcon::None, t)
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                ui.allocate_exact_size(size, Sense::click())
+            })
+            .inner
         };
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, RADIUS, t.row_hover_bg);
+        }
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "\u{2194}",
+            FontId::proportional(FONT_BODY),
+            if resp.hovered() {
+                t.text_primary
+            } else {
+                t.text_secondary
+            },
+        );
+        let clicked = resp
+            .on_hover_text(format!("Sidebar mode: {} (click to cycle)", mode.label()))
+            .clicked();
         if clicked {
             self.settings.sidebar_mode = mode.next();
             self.save_state();

@@ -130,7 +130,7 @@ fn paint_cross(ui: &Ui, rect: Rect, col: Color32) {
 fn side_button(ui: &mut Ui, rect: Rect, id: Id, tip: &str, t: &UiTokens) -> Response {
     let resp = ui.interact(rect, id, Sense::click());
     ui.painter()
-        .rect_filled(rect, Rounding::same(RADIUS), side_button_fill(&resp, t));
+        .rect_filled(rect, CornerRadius::from(RADIUS), side_button_fill(&resp, t));
     resp.on_hover_text(tip)
 }
 
@@ -406,7 +406,7 @@ impl SFXCraftApp {
 
         let (strip, _) = ui.allocate_exact_size(Vec2::new(total_w, TAB_H), Sense::hover());
         ui.painter()
-            .rect_filled(strip, Rounding::same(RADIUS), t.bg_main);
+            .rect_filled(strip, CornerRadius::from(RADIUS), t.bg_main);
 
         // Left to right: [scroll left] tabs [scroll right] [dropdown] [add].
         let mut x = strip.left();
@@ -455,7 +455,7 @@ impl SFXCraftApp {
         }
         ui.data_mut(|d| d.insert_temp(last_active_id, active));
 
-        ui.allocate_new_ui(UiBuilder::new().max_rect(view_rect), |ui| {
+        ui.scope_builder(UiBuilder::new().max_rect(view_rect), |ui| {
             ui.set_clip_rect(view_rect.intersect(ui.clip_rect()));
             for i in 0..n {
                 let slot_x = i as f32 * (TAB_W + TAB_GAP);
@@ -482,7 +482,8 @@ impl SFXCraftApp {
                 } else {
                     t.tab_base
                 };
-                ui.painter().rect_filled(rect, Rounding::same(RADIUS), fill);
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::from(RADIUS), fill);
 
                 let show_close = n > 1 && (resp.hovered() || resp.dragged());
                 let close_rect = Rect::from_center_size(
@@ -524,7 +525,7 @@ impl SFXCraftApp {
                     if close_hover {
                         ui.painter().rect_filled(
                             close_rect,
-                            Rounding::same(RADIUS_SM),
+                            CornerRadius::from(RADIUS_SM),
                             t.overlay_hover,
                         );
                     }
@@ -563,48 +564,48 @@ impl SFXCraftApp {
                         .clicked()
                     {
                         action = Some(TabAction::AddRight(i));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui
                         .add_enabled(!full, egui::Button::new("Duplicate tab"))
                         .clicked()
                     {
                         action = Some(TabAction::Duplicate(i));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui
                         .add(egui::Button::new("Reload tab").shortcut_text("F5"))
                         .clicked()
                     {
                         action = Some(TabAction::Reload);
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui
                         .add_enabled(n > 1, egui::Button::new("Close tab"))
                         .clicked()
                     {
                         action = Some(TabAction::Close(i));
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
-                    ui.menu_button("Tab groups", |ui| {
+                    super::menu_submenu(ui, "Tab groups", |ui| {
                         if group_names.is_empty() {
                             ui.add_enabled(false, egui::Button::new("No saved groups"));
                         }
                         for (gi, name) in group_names.iter().enumerate() {
                             if ui.button(name).clicked() {
                                 action = Some(TabAction::OpenGroup(gi));
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
                     if ui.button("Save tab group...").clicked() {
                         action = Some(TabAction::SaveGroup);
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.button("Manage tab groups...").clicked() {
                         action = Some(TabAction::ManageGroups);
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui
@@ -612,7 +613,7 @@ impl SFXCraftApp {
                         .clicked()
                     {
                         action = Some(TabAction::CloseAll);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -645,7 +646,7 @@ impl SFXCraftApp {
                     drop_rect.bottom() + TAB_GAP,
                 ))
                 .show(ui.ctx(), |ui| {
-                    Frame::none()
+                    Frame::new()
                         .fill(t.bg_raised)
                         .stroke(Stroke::new(1.0_f32, t.border))
                         .show(ui, |ui| {

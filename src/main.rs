@@ -53,7 +53,7 @@ impl eframe::App for SFXCraftApp {
 
             if self.frame_count >= 120 && !self.screenshot_requested {
                 self.screenshot_requested = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             }
             ctx.request_repaint();
         }
@@ -136,7 +136,11 @@ fn main() -> eframe::Result<()> {
     };
     #[cfg(target_os = "windows")]
     if std::env::var_os("WGPU_BACKEND").is_none() {
-        native_options.wgpu_options.supported_backends = wgpu::Backends::DX12;
+        if let eframe::egui_wgpu::WgpuSetup::CreateNew(create_new) =
+            &mut native_options.wgpu_options.wgpu_setup
+        {
+            create_new.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
+        }
     }
 
     #[cfg(target_os = "macos")]

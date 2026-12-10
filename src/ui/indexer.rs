@@ -3,7 +3,7 @@
 //! and only new or changed files are re-probed.
 
 use super::{SFXCraftApp, RADIUS_MD};
-use egui::{Frame, Id, Margin, RichText, Rounding, Stroke, Vec2};
+use egui::{CornerRadius, Frame, Id, Margin, RichText, Stroke, Vec2};
 use sfxcraft_audio::{scan_local_folder_cached, CachedEntry, ScanCache};
 use sfxcraft_core::SoundItem;
 use std::path::{Path, PathBuf};
@@ -168,11 +168,11 @@ impl SFXCraftApp {
         egui::Area::new(Id::new("index_indicator"))
             .anchor(egui::Align2::LEFT_BOTTOM, Vec2::new(12.0, -12.0))
             .show(ctx, |ui| {
-                Frame::none()
+                Frame::new()
                     .fill(t.bg_toast)
-                    .rounding(Rounding::same(RADIUS_MD))
+                    .corner_radius(CornerRadius::from(RADIUS_MD))
                     .stroke(Stroke::new(1.0_f32, t.border))
-                    .inner_margin(Margin::symmetric(10.0, 5.0))
+                    .inner_margin(Margin::symmetric(10, 5))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.add(egui::Spinner::new().size(12.0));

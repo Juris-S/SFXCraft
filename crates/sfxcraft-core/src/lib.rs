@@ -264,6 +264,71 @@ impl ChannelMode {
     }
 }
 
+/// Which output channel(s) a source channel is sent to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RouteTarget {
+    Left,
+    Right,
+    Both,
+    Off,
+}
+
+impl RouteTarget {
+    pub const ALL: [RouteTarget; 4] = [
+        RouteTarget::Left,
+        RouteTarget::Right,
+        RouteTarget::Both,
+        RouteTarget::Off,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            RouteTarget::Left => "Left output",
+            RouteTarget::Right => "Right output",
+            RouteTarget::Both => "Both outputs",
+            RouteTarget::Off => "Muted",
+        }
+    }
+}
+
+/// Persisted playback routing: where each (post channel-mode) source channel goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRouting {
+    pub left: RouteTarget,
+    pub right: RouteTarget,
+}
+
+impl Default for ChannelRouting {
+    fn default() -> Self {
+        Self {
+            left: RouteTarget::Left,
+            right: RouteTarget::Right,
+        }
+    }
+}
+
+impl ChannelRouting {
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn apply(&self, [l, r]: [f32; 2]) -> [f32; 2] {
+        let mut out = [0.0f32; 2];
+        for (src, target) in [(l, self.left), (r, self.right)] {
+            match target {
+                RouteTarget::Left => out[0] += src,
+                RouteTarget::Right => out[1] += src,
+                RouteTarget::Both => {
+                    out[0] += src;
+                    out[1] += src;
+                }
+                RouteTarget::Off => {}
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExportGainMode {
     Off,
@@ -524,6 +589,7 @@ pub struct AppSettings {
     pub show_spectrogram: bool,
     pub show_channel_selector: bool,
     pub reset_channel_on_new_file: bool,
+    pub channel_routing: ChannelRouting,
     pub export_sample_rate: String,
     pub export_bit_depth: String,
     pub export_gain_mode: ExportGainMode,
@@ -567,6 +633,7 @@ impl Default for AppSettings {
             show_spectrogram: true,
             show_channel_selector: true,
             reset_channel_on_new_file: true,
+            channel_routing: ChannelRouting::default(),
             export_sample_rate: "Same as the source file".to_string(),
             export_bit_depth: "Same as the source file".to_string(),
             export_gain_mode: ExportGainMode::Off,
@@ -1464,5 +1531,36 @@ mod stem_tests {
         assert!(validate_file_stem("a/b").is_err());
         assert!(validate_file_stem("a?b").is_err());
         assert!(validate_file_stem("end.").is_err());
+    }
+}
+
+#[cfg(test)]
+mod channel_routing_tests {
+    use super::*;
+
+    #[test]
+    fn default_is_identity() {
+        let r = ChannelRouting::default();
+        assert!(r.is_identity());
+        assert_eq!(r.apply([0.25, -0.5]), [0.25, -0.5]);
+    }
+
+    #[test]
+    fn swap_both_and_off() {
+        let swap = ChannelRouting {
+            left: RouteTarget::Right,
+            right: RouteTarget::Left,
+        };
+        assert_eq!(swap.apply([1.0, 2.0]), [2.0, 1.0]);
+        let both = ChannelRouting {
+            left: RouteTarget::Both,
+            right: RouteTarget::Off,
+        };
+        assert_eq!(both.apply([1.0, 2.0]), [1.0, 1.0]);
+        let sum = ChannelRouting {
+            left: RouteTarget::Left,
+            right: RouteTarget::Left,
+        };
+        assert_eq!(sum.apply([1.0, 2.0]), [3.0, 0.0]);
     }
 }

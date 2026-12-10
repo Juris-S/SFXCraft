@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sfxcraft_core::{ChannelMode, SoundItem};
+use sfxcraft_core::{ChannelMode, ChannelRouting, SoundItem};
 use sfxcraft_dsp::{synthesize_sound, DecodedAudio};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -403,6 +403,7 @@ mod native_engine {
             gain_db: f32,
             reverse: bool,
             channel_mode: ChannelMode,
+            routing: ChannelRouting,
             looping: bool,
         ) {
             self.stop();
@@ -413,6 +414,7 @@ mod native_engine {
                 gain_db,
                 reverse,
                 channel_mode,
+                routing,
                 None,
             );
             let dur = processed.duration_secs().max(0.01);
@@ -662,6 +664,7 @@ mod wasm_engine {
             _gain_db: f32,
             _reverse: bool,
             _channel_mode: ChannelMode,
+            _routing: ChannelRouting,
             looping: bool,
         ) {
             self.current_playhead_norm = sel_start_norm;

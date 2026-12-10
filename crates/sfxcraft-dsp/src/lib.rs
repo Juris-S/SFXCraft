@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use sfxcraft_core::{ChannelMode, SynthKind};
+use sfxcraft_core::{ChannelMode, ChannelRouting, SynthKind};
 use std::f32::consts::TAU;
 use std::path::Path;
 
@@ -214,6 +214,7 @@ impl DecodedAudio {
         gain_db: f32,
         reverse: bool,
         channel_mode: ChannelMode,
+        routing: ChannelRouting,
         normalize_target_db: Option<f32>,
     ) -> DecodedAudio {
         let frames = self.frame_count();
@@ -242,7 +243,7 @@ impl DecodedAudio {
                 }
                 ChannelMode::SwapStereo => [r, l],
             };
-            stereo.push(pair);
+            stereo.push(routing.apply(pair));
         }
 
         if reverse {

@@ -71,6 +71,10 @@ pub struct UiTokens {
     // Semantic status & stars
     pub star_active: Color32,
     pub danger_bg: Color32,
+    /// Alerts strip rows: info uses the accent marker, warning its own colour.
+    pub alert_info_bg: Color32,
+    pub alert_warning_bg: Color32,
+    pub alert_warning_fg: Color32,
 
     // Waveform & Spectrogram
     pub wave_bg: Color32,
@@ -168,6 +172,9 @@ impl UiTokens {
         // Semantic status & stars
         star_active: Color32::from_rgb(244, 198, 110), // #f4c66e --sfx-warning
         danger_bg: Color32::from_rgb(53, 33, 38),      // #352126 --sfx-danger-bg
+        alert_info_bg: Color32::from_rgb(36, 39, 45),  // #24272d --sfx-raised
+        alert_warning_bg: Color32::from_rgb(52, 44, 30), // #342c1e warning tint
+        alert_warning_fg: Color32::from_rgb(244, 198, 110), // #f4c66e --sfx-warning
 
         // Waveform & Spectrogram (--sfx-sunken, --sfx-wave, --sfx-wave-active, --sfx-wave-selection, --sfx-playhead)
         wave_bg: Color32::from_rgb(20, 21, 24), // #141518 --sfx-sunken
@@ -257,6 +264,9 @@ impl UiTokens {
 
         star_active: Color32::from_rgb(245, 210, 80),
         danger_bg: Color32::from_rgb(53, 37, 37),
+        alert_info_bg: Color32::from_rgb(38, 42, 52), // #262a34
+        alert_warning_bg: Color32::from_rgb(56, 48, 28),
+        alert_warning_fg: Color32::from_rgb(245, 210, 80),
 
         wave_bg: Color32::from_rgb(15, 16, 19),
         wave_border: Color32::from_rgb(38, 40, 46),

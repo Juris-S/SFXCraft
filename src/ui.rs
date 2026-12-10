@@ -8,6 +8,7 @@ use sfxcraft_dsp::{export_wav, DecodedAudio, MidiNoteEvent, WaveformData};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
+mod alerts;
 mod avatars;
 mod indexer;
 mod shortcuts;
@@ -108,6 +109,9 @@ fn file_column_sort(col: FileColumn) -> Option<SortColumn> {
 
 pub const FONT_BODY: f32 = 12.0; // 12px global rule: body, labels, menu items
 pub const FONT_H2: f32 = 14.0; // 14px headers, alert rows
+/// Alerts strip: row height and the drawn size of the close cross.
+pub const ALERT_ROW_H: f32 = 24.0;
+pub const ALERT_CLOSE: f32 = 8.0;
 pub const FONT_TITLE: f32 = 16.0; // 16px groupbox headings
 /// Sidebar panel widths for the minimized mode (include 10px side margins).
 const SIDEBAR_MINI_W: f32 = 52.0;
@@ -180,6 +184,9 @@ pub struct SFXCraftApp {
     pub new_collection_name: String,
     pub new_collection_color_idx: usize,
     pub status_toast: Option<(String, f64)>,
+    /// Alerts strip (session only); dismissed keys stay hidden until restart.
+    pub alerts: Vec<alerts::Alert>,
+    pub dismissed_alerts: HashSet<String>,
 
     // Active selection & playback DSP state
     pub selected_sound_id: Option<String>,
@@ -368,6 +375,8 @@ impl SFXCraftApp {
             new_collection_name: String::new(),
             new_collection_color_idx: 0,
             status_toast: None,
+            alerts: Vec::new(),
+            dismissed_alerts: HashSet::new(),
             selected_sound_id: None,
             active_decoded: None,
             active_waveform: None,
@@ -383,9 +392,12 @@ impl SFXCraftApp {
             index_rx: None,
             index_wanted: has_folders,
             index_announce: false,
-            shot_scene: initial_view
-                .clone()
-                .filter(|v| v == "collections" || v.starts_with("player") || v.ends_with("-blue")),
+            shot_scene: initial_view.clone().filter(|v| {
+                v == "collections"
+                    || v == "alerts"
+                    || v.starts_with("player")
+                    || v.ends_with("-blue")
+            }),
             screenshot_path,
             frame_count: 0,
             screenshot_requested: false,
@@ -526,6 +538,18 @@ impl SFXCraftApp {
                         })
                         .collect();
                     self.collections_open = true;
+                }
+                if scene == "alerts" {
+                    self.push_alert(
+                        alerts::AlertLevel::Info,
+                        "shot-info",
+                        "Library synced: 128 sounds from 4 folders",
+                    );
+                    self.push_alert(
+                        alerts::AlertLevel::Warning,
+                        "shot-warn",
+                        "Library folder not found: D:/Audio/Old SFX Pack (sounds from it are hidden until it is back)",
+                    );
                 }
                 if scene.starts_with("player") {
                     if let Some(id) = self.sounds.first().map(|s| s.id.clone()) {
@@ -703,7 +727,14 @@ impl SFXCraftApp {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        self.set_toast("Local folder scanning is available on desktop builds", now);
+        {
+            let _ = now;
+            self.push_alert(
+                alerts::AlertLevel::Info,
+                "web-local-folders",
+                "Local folder scanning is available on desktop builds",
+            );
+        }
     }
 
     pub fn trigger_midi_note(&mut self, note: u8, velocity: u8) {
@@ -791,7 +822,11 @@ impl SFXCraftApp {
                 );
                 match export_wav(&processed, &path) {
                     Ok(()) => self.set_toast(format!("Exported {}", path.display()), now),
-                    Err(e) => self.set_toast(format!("Export failed: {}", e), now),
+                    Err(e) => self.push_alert(
+                        alerts::AlertLevel::Warning,
+                        format!("export:{}", path.display()),
+                        format!("Export failed for {}: {e}", path.display()),
+                    ),
                 }
             }
         }
@@ -1064,6 +1099,9 @@ impl SFXCraftApp {
             .show(ctx, |ui| {
                 self.render_search_and_tabs(ui, now);
             });
+
+        // 2b. Alerts strip (only while there are alerts)
+        self.render_alerts_strip(ctx);
 
         // 3. Bottom Waveform & Audio Player Panel
         if self.show_waveform_panel && self.selected_sound_id.is_some() {

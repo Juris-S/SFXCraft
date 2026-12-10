@@ -12,6 +12,8 @@ use std::sync::mpsc::{channel, Receiver};
 pub struct IndexResult {
     pub sounds: Vec<SoundItem>,
     pub cache: ScanCache,
+    /// Configured folders that no longer exist on disk.
+    pub missing: Vec<PathBuf>,
 }
 
 fn index_file_path() -> PathBuf {
@@ -60,15 +62,22 @@ fn dedupe_by_id(sounds: &mut Vec<SoundItem>) {
 fn run_scan(folders: &[PathBuf], prev: &ScanCache) -> IndexResult {
     let mut sounds = Vec::new();
     let mut cache = ScanCache::new();
+    let mut missing = Vec::new();
     for folder in folders {
         if Path::new(folder).exists() {
             let (items, c) = scan_local_folder_cached(folder, prev);
             sounds.extend(items);
             cache.extend(c);
+        } else {
+            missing.push(folder.clone());
         }
     }
     dedupe_by_id(&mut sounds);
-    IndexResult { sounds, cache }
+    IndexResult {
+        sounds,
+        cache,
+        missing,
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -137,6 +146,24 @@ impl SFXCraftApp {
             return;
         }
         self.index_cache = result.cache;
+        // Missing folders: one warning each; folders that came back drop their alert.
+        self.alerts.retain(|a| {
+            !a.key.starts_with("missing:")
+                || result
+                    .missing
+                    .iter()
+                    .any(|m| a.key == super::alerts::missing_key(m))
+        });
+        for m in &result.missing {
+            self.push_alert(
+                super::alerts::AlertLevel::Warning,
+                super::alerts::missing_key(m),
+                format!(
+                    "Library folder not found: {} (its sounds are hidden until it is back)",
+                    m.display()
+                ),
+            );
+        }
         if self.screenshot_path.is_none() {
             save_index(&self.index_cache);
         }

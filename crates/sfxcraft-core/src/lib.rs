@@ -200,10 +200,15 @@ impl SidebarMode {
         }
     }
 
-    /// Next mode in the cycle (wraps).
+    /// `NavOnly` is parked: it doesn't fit the app styling yet. The variant and its
+    /// renderer stay so it can be re-enabled by flipping this to `true`.
+    pub const NAV_ONLY_ENABLED: bool = false;
+
+    /// Next mode in the cycle (wraps), skipping disabled modes.
     pub fn next(self) -> SidebarMode {
         match self {
-            SidebarMode::Main => SidebarMode::NavOnly,
+            SidebarMode::Main if Self::NAV_ONLY_ENABLED => SidebarMode::NavOnly,
+            SidebarMode::Main => SidebarMode::Minimized,
             SidebarMode::NavOnly => SidebarMode::Minimized,
             SidebarMode::Minimized => SidebarMode::Main,
         }

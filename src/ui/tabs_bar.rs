@@ -251,7 +251,7 @@ impl SFXCraftApp {
         // Restore-on-startup prompt ("Ask every time").
         if self.restore_prompt {
             let (mut restore, mut skip) = (false, false);
-            egui::Window::new("Restore tabs")
+            modal_window("Restore tabs")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -283,7 +283,7 @@ impl SFXCraftApp {
         if let Some((mut name, err)) = self.save_group_dialog.clone() {
             let (mut apply, mut cancel) = (false, false);
             let mut err = err;
-            egui::Window::new("Save tab group")
+            modal_window("Save tab group")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -343,7 +343,7 @@ impl SFXCraftApp {
             let mut open = true;
             let mut delete: Option<usize> = None;
             let mut open_idx: Option<usize> = None;
-            egui::Window::new("Manage tab groups")
+            modal_window("Manage tab groups")
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut open)

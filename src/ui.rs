@@ -116,6 +116,9 @@ const SIDEBAR_ANIM_SECS: f32 = 0.18;
 const SPLITTER_HIT: f32 = 6.0;
 const SPLITTER_LINE: f32 = 2.0;
 const SPLITTER_FADE_SECS: f32 = 0.12;
+/// Opacity (0-255) of the scrim behind modal dialogs, and its fade time.
+const MODAL_DIM_ALPHA: f32 = 0.55;
+const MODAL_DIM_FADE_SECS: f32 = 0.15;
 pub const FONT_SMALL: f32 = 10.0; // 10px pills, small controls, section labels
 pub const FONT_MENU_BAR: f32 = 11.0; // QMenuBar font-size 11px
 
@@ -1165,6 +1168,16 @@ impl SFXCraftApp {
             self.render_reset_confirm(ctx, now);
         }
 
+        let any_modal = self.show_new_collection_modal
+            || self.show_about_modal
+            || self.show_shortcuts_modal
+            || self.show_reset_confirm
+            || self.rename_dialog.is_some()
+            || self.restore_prompt
+            || self.save_group_dialog.is_some()
+            || self.manage_groups_open;
+        paint_modal_dim(ctx, &t, any_modal);
+
         self.render_index_indicator(ctx);
         self.render_rename_dialog(ctx, now);
         self.render_tab_group_dialogs(ctx, now);
@@ -1504,7 +1517,7 @@ impl SFXCraftApp {
     fn render_reset_confirm(&mut self, ctx: &egui::Context, now: f64) {
         let t = self.tokens();
         let mut open = true;
-        egui::Window::new("Reset Settings")
+        modal_window("Reset Settings")
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -1546,7 +1559,7 @@ impl SFXCraftApp {
     fn render_shortcuts_modal(&mut self, ctx: &egui::Context) {
         let t = self.tokens();
         let mut open = true;
-        egui::Window::new("Keyboard Shortcuts")
+        modal_window("Keyboard Shortcuts")
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -3821,7 +3834,7 @@ impl SFXCraftApp {
         };
         let mut apply = false;
         let mut cancel = false;
-        egui::Window::new("Rename file")
+        modal_window("Rename file")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -5108,7 +5121,7 @@ impl SFXCraftApp {
     fn render_about_modal(&mut self, ctx: &egui::Context, now: f64) {
         let t = self.tokens();
         let mut open = true;
-        egui::Window::new("About SFXCraft")
+        modal_window("About SFXCraft")
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -5150,7 +5163,7 @@ impl SFXCraftApp {
             [246, 200, 74],
             [242, 92, 146],
         ];
-        egui::Window::new("New Collection")
+        modal_window("New Collection")
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
@@ -6646,4 +6659,28 @@ fn paint_splitter_handle(ui: &Ui, t: &UiTokens, resp: &egui::Response, vertical:
     };
     ui.painter()
         .rect_filled(line, 0.0, t.accent.gamma_multiply(k));
+}
+
+/// A centred-dialog window that sits above the modal dim scrim.
+pub(crate) fn modal_window(title: impl Into<egui::WidgetText>) -> egui::Window<'static> {
+    egui::Window::new(title).order(egui::Order::Foreground)
+}
+
+/// Fades a scrim over the whole app behind open modals and swallows clicks on it.
+/// Windows made with `modal_window` draw above it.
+fn paint_modal_dim(ctx: &egui::Context, t: &UiTokens, open: bool) {
+    let k = ctx.animate_bool_with_time(Id::new("modal_dim_k"), open, MODAL_DIM_FADE_SECS);
+    if k <= 0.0 {
+        return;
+    }
+    let screen = ctx.screen_rect();
+    egui::Area::new(Id::new("modal_dim"))
+        .order(egui::Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(open)
+        .show(ctx, |ui| {
+            ui.allocate_rect(screen, Sense::click_and_drag());
+            ui.painter()
+                .rect_filled(screen, 0.0, t.scrim.gamma_multiply(MODAL_DIM_ALPHA * k));
+        });
 }

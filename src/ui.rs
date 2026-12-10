@@ -46,6 +46,9 @@ pub const MODAL_W: f32 = 360.0; // modal content width
 pub const MODAL_BTN_W: f32 = 88.0; // modal action button min width
 pub const MODAL_BTN_H: f32 = 30.0; // modal action button height
                                    // Player pane geometry.
+/// Window heights: at or below `COMPACT_APP_H` the app switches to its compact layout.
+pub const MIN_WINDOW_H: f32 = 300.0;
+pub const COMPACT_APP_H: f32 = 375.0;
 pub const PLAYER_COMPACT_H: f32 = 84.0;
 pub const PLAYER_NORMAL_H: f32 = 179.0;
 pub const PLAYER_NORMAL_MIN: f32 = 126.0; // drag below this snaps to compact
@@ -1033,6 +1036,10 @@ impl SFXCraftApp {
             self.history_step(false);
         }
 
+        // Compact app mode: short windows get the rail sidebar and the compact player so the
+        // results table keeps the room. Derived each frame; saved settings are untouched.
+        let compact_app = ctx.screen_rect().height() <= COMPACT_APP_H;
+
         // 1. Top Menu Bar
         egui::TopBottomPanel::top("menu_bar")
             .exact_height(26.0)
@@ -1060,7 +1067,7 @@ impl SFXCraftApp {
 
         // 3. Bottom Waveform & Audio Player Panel
         if self.show_waveform_panel && self.selected_sound_id.is_some() {
-            let target_h = if self.player_compact {
+            let target_h = if self.player_compact || compact_app {
                 PLAYER_COMPACT_H
             } else {
                 self.player_normal_h
@@ -1090,7 +1097,11 @@ impl SFXCraftApp {
         if self.settings.sidebar_mode == SidebarMode::NavOnly && !SidebarMode::NAV_ONLY_ENABLED {
             self.settings.sidebar_mode = SidebarMode::Main;
         }
-        let mode = self.settings.sidebar_mode;
+        let mode = if compact_app {
+            SidebarMode::Minimized
+        } else {
+            self.settings.sidebar_mode
+        };
         // Width is always driven by us: it eases between the rail and the user's width, and
         // snaps while the edge is being dragged.
         let target_w = if mode == SidebarMode::Minimized {

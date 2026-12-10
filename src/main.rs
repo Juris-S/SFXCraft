@@ -114,7 +114,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("SFXCraft")
         .with_inner_size([1200.0, 720.0])
-        .with_min_inner_size([960.0, 620.0])
+        .with_min_inner_size([960.0, ui::MIN_WINDOW_H])
         .with_icon(
             eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
                 .expect("assets/icon.png is a valid PNG"),
@@ -123,7 +123,8 @@ fn main() -> eframe::Result<()> {
     if !is_shot {
         if let Some(g) = SFXCraftApp::load_window_geometry() {
             // Clamp to the minimum so a bad saved size can't produce an unusable window.
-            viewport = viewport.with_inner_size([g.size[0].max(960.0), g.size[1].max(620.0)]);
+            viewport =
+                viewport.with_inner_size([g.size[0].max(960.0), g.size[1].max(ui::MIN_WINDOW_H)]);
             if let Some(pos) = g.pos {
                 viewport = viewport.with_position(pos);
             }

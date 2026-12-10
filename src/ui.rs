@@ -532,6 +532,7 @@ impl SFXCraftApp {
             self.gain_db,
             self.reverse_playback,
             self.channel_mode,
+            self.settings.channel_routing,
             self.settings.loop_playback,
         );
     }
@@ -706,6 +707,7 @@ impl SFXCraftApp {
                     gain,
                     self.reverse_playback,
                     self.channel_mode,
+                    ChannelRouting::default(),
                     norm_target,
                 );
                 match export_wav(&processed, &path) {
@@ -4613,6 +4615,16 @@ impl SFXCraftApp {
                                 self.save_state();
                             }
                         });
+                        setting_row(ui, "Route left channel to", &t, |ui| {
+                            if route_combo(ui, "route_left_combo", &mut self.settings.channel_routing.left) {
+                                self.save_state();
+                            }
+                        });
+                        setting_row(ui, "Route right channel to", &t, |ui| {
+                            if route_combo(ui, "route_right_combo", &mut self.settings.channel_routing.right) {
+                                self.save_state();
+                            }
+                        });
                         ui.add_space(18.0);
                     }
 
@@ -5915,6 +5927,8 @@ const SETTING_ROWS: &[(SettingsSection, &str)] = &[
     (SettingsSection::Waveform, "Show waveform"),
     (SettingsSection::Waveform, "Show spectrogram"),
     (SettingsSection::ChannelSelector, "Show channel selector"),
+    (SettingsSection::ChannelSelector, "Route left channel to"),
+    (SettingsSection::ChannelSelector, "Route right channel to"),
     (
         SettingsSection::ChannelSelector,
         "Reset channel selector on new file",
@@ -6286,6 +6300,22 @@ fn strip_toggle(ui: &mut Ui, icon: StripIcon, on: &mut bool, tip: &str, t: &UiTo
         *on = !*on;
     }
     clicked
+}
+
+/// Combo box for one channel-routing target; true when the value changed.
+fn route_combo(ui: &mut egui::Ui, id: &str, slot: &mut RouteTarget) -> bool {
+    let mut next = *slot;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(next.label())
+        .width(280.0)
+        .show_ui(ui, |ui| {
+            for target in RouteTarget::ALL {
+                ui.selectable_value(&mut next, target, target.label());
+            }
+        });
+    let changed = next != *slot;
+    *slot = next;
+    changed
 }
 
 #[cfg(test)]

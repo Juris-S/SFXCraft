@@ -4,7 +4,7 @@
 //! (`sfxcraft.css` / `site.css` `appwin__inner` tokens).
 //! `AppTheme::ModernBlue` preserves the original blue desktop palette.
 
-use egui::{Color32, FontId, Rounding, Shadow, Stroke, Vec2};
+use egui::{Color32, CornerRadius, FontId, Shadow, Stroke, Vec2};
 use sfxcraft_core::AppTheme;
 use std::collections::BTreeMap;
 
@@ -97,6 +97,7 @@ pub struct UiTokens {
     pub search_text_disabled: Color32,
     pub search_icon: Color32,
     pub search_row_hover: Color32,
+    pub search_selection: Color32,
 
     // Scrims & washes
     pub scrim: Color32,
@@ -193,6 +194,7 @@ impl UiTokens {
         search_text_disabled: Color32::from_rgb(178, 178, 178),
         search_icon: Color32::from_rgb(102, 102, 102),
         search_row_hover: Color32::from_rgb(235, 235, 235),
+        search_selection: rgba(255, 120, 73, 90),
 
         // Scrims & washes
         scrim: Color32::BLACK,
@@ -279,6 +281,7 @@ impl UiTokens {
         search_text_disabled: Color32::from_rgb(178, 178, 178),
         search_icon: Color32::from_rgb(102, 102, 102),
         search_row_hover: Color32::from_rgb(235, 235, 235),
+        search_selection: rgba(0, 114, 255, 80),
 
         // Scrims & washes
         scrim: Color32::BLACK,
@@ -309,7 +312,7 @@ pub fn apply_theme_visuals(ctx: &egui::Context, theme: AppTheme) {
     style.visuals = egui::Visuals::dark();
     style.visuals.panel_fill = t.bg_main;
     style.visuals.window_fill = t.bg_menu;
-    style.visuals.menu_rounding = Rounding::same(if theme == AppTheme::Orange {
+    style.visuals.menu_corner_radius = CornerRadius::from(if theme == AppTheme::Orange {
         RADIUS_MD
     } else {
         RADIUS_NONE
@@ -366,11 +369,11 @@ pub fn apply_theme_visuals(ctx: &egui::Context, theme: AppTheme) {
     style.visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, t.text_bright);
     style.visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, t.accent);
 
-    let r = Rounding::same(RADIUS);
-    style.visuals.widgets.inactive.rounding = r;
-    style.visuals.widgets.hovered.rounding = r;
-    style.visuals.widgets.active.rounding = r;
-    style.visuals.widgets.open.rounding = r;
+    let r = CornerRadius::from(RADIUS);
+    style.visuals.widgets.inactive.corner_radius = r;
+    style.visuals.widgets.hovered.corner_radius = r;
+    style.visuals.widgets.active.corner_radius = r;
+    style.visuals.widgets.open.corner_radius = r;
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
     ctx.set_style(style);
 }

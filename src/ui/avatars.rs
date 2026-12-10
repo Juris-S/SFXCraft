@@ -43,7 +43,12 @@ mod imp {
     pub fn rasterize_svg(svg: &str) -> Option<ColorImage> {
         egui_extras::image::load_svg_bytes_with_size(
             svg.as_bytes(),
-            Some(egui::SizeHint::Size(AVATAR_PX, AVATAR_PX)),
+            egui::SizeHint::Size {
+                width: AVATAR_PX,
+                height: AVATAR_PX,
+                maintain_aspect_ratio: true,
+            },
+            &Default::default(),
         )
         .ok()
     }

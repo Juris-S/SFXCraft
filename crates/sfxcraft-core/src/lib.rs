@@ -795,6 +795,18 @@ pub struct PersistedState {
     /// Tabs open at last exit, for the restore-on-startup setting.
     #[serde(default)]
     pub last_tabs: Vec<SavedTab>,
+    /// Main window position and size at last exit (logical points).
+    #[serde(default)]
+    pub window: Option<WindowGeometry>,
+}
+
+/// Persisted main-window placement. `pos` is the outer top-left, `size` the inner size.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub pos: Option<[f32; 2]>,
+    pub size: [f32; 2],
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 /// Parallel keyword + exclusion (`-term`) search powered by Rayon.

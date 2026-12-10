@@ -120,6 +120,7 @@ pub struct SFXCraftApp {
     pub rename_dialog: Option<(String, String, Option<String>)>,
     pub tab_groups: Vec<TabGroup>,
     pub last_tabs: Vec<SavedTab>,
+    pub window_geometry: Option<WindowGeometry>,
     pub restore_prompt: bool,
     pub save_group_dialog: Option<(String, Option<String>)>,
     pub manage_groups_open: bool,
@@ -294,6 +295,7 @@ impl SFXCraftApp {
             rename_dialog: None,
             tab_groups: persisted.tab_groups,
             last_tabs: persisted.last_tabs,
+            window_geometry: persisted.window,
             restore_prompt: false,
             save_group_dialog: None,
             manage_groups_open: false,
@@ -402,6 +404,56 @@ impl SFXCraftApp {
         p
     }
 
+    /// Window geometry saved at last exit, for building the initial viewport.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_window_geometry() -> Option<WindowGeometry> {
+        let json = std::fs::read_to_string(Self::state_file_path()).ok()?;
+        serde_json::from_str::<PersistedState>(&json).ok()?.window
+    }
+
+    /// Track window size/position; persist when it settles (not mid-drag).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn track_window_geometry(&mut self, ctx: &egui::Context) {
+        if self.screenshot_path.is_some() || ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let (inner, outer, maximized, minimized) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.inner_rect,
+                v.outer_rect,
+                v.maximized.unwrap_or(false),
+                v.minimized.unwrap_or(false),
+            )
+        });
+        let Some(inner) = inner else { return };
+        if minimized {
+            return;
+        }
+        let prev = self.window_geometry;
+        // While maximized keep the last restored size so un-maximize returns to it.
+        let geo = if maximized {
+            WindowGeometry {
+                maximized: true,
+                ..prev.unwrap_or(WindowGeometry {
+                    pos: None,
+                    size: [inner.width(), inner.height()],
+                    maximized: true,
+                })
+            }
+        } else {
+            WindowGeometry {
+                pos: outer.map(|r| [r.min.x, r.min.y]),
+                size: [inner.width(), inner.height()],
+                maximized: false,
+            }
+        };
+        if prev != Some(geo) {
+            self.window_geometry = Some(geo);
+            self.save_state();
+        }
+    }
+
     pub fn save_state(&self) {
         if self.screenshot_path.is_some() {
             return;
@@ -415,6 +467,7 @@ impl SFXCraftApp {
             search_history: self.search_history.clone(),
             tab_groups: self.tab_groups.clone(),
             last_tabs: self.last_tabs.clone(),
+            window: self.window_geometry,
         };
         if let Ok(json) = serde_json::to_string_pretty(&persisted) {
             let _ = std::fs::write(Self::state_file_path(), json);
@@ -947,6 +1000,22 @@ impl SFXCraftApp {
 
         // Global keyboard shortcuts: see ui/shortcuts.rs.
         self.handle_shortcuts(ctx, now);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        self.track_window_geometry(ctx);
+
+        // Mouse Back/Forward buttons traverse search history.
+        let (mouse_back, mouse_fwd) = ctx.input(|i| {
+            (
+                i.pointer.button_pressed(egui::PointerButton::Extra1),
+                i.pointer.button_pressed(egui::PointerButton::Extra2),
+            )
+        });
+        if mouse_back {
+            self.history_step(true);
+        } else if mouse_fwd {
+            self.history_step(false);
+        }
 
         // 1. Top Menu Bar
         egui::TopBottomPanel::top("menu_bar")
@@ -1628,10 +1697,8 @@ impl SFXCraftApp {
                             }
                             let col = self.nav_arrow_color(can_back);
                             Self::paint_nav_arrow(ui, r, true, col);
-                            if sr.clicked() && can_back {
-                                self.search_history_pos += 1;
-                                let q = self.search_history[self.search_history_pos].clone();
-                                self.recall_search(&q);
+                            if sr.clicked() {
+                                self.history_step(true);
                             }
                             // 6px total gap between back and forward arrows.
                             ui.add_space(4.0);
@@ -1650,10 +1717,8 @@ impl SFXCraftApp {
                             }
                             let col = self.nav_arrow_color(can_fwd);
                             Self::paint_nav_arrow(ui, r, false, col);
-                            if sr.clicked() && can_fwd {
-                                self.search_history_pos -= 1;
-                                let q = self.search_history[self.search_history_pos].clone();
-                                self.recall_search(&q);
+                            if sr.clicked() {
+                                self.history_step(false);
                             }
                         }
                         // Autocomplete: history suggestions in a white popup below the bar
@@ -1881,6 +1946,24 @@ impl SFXCraftApp {
     }
 
     /// Recall a past search: set the query and navigate like typing does.
+    /// Step through search history: `back` goes to older entries.
+    fn history_step(&mut self, back: bool) {
+        let len = self.search_history.len();
+        if back {
+            if self.search_history_pos + 1 >= len {
+                return;
+            }
+            self.search_history_pos += 1;
+        } else {
+            if self.search_history_pos == 0 {
+                return;
+            }
+            self.search_history_pos -= 1;
+        }
+        let q = self.search_history[self.search_history_pos].clone();
+        self.recall_search(&q);
+    }
+
     fn recall_search(&mut self, query: &str) {
         let q = query.to_string();
         self.current_tab_mut().search_query = q.clone();

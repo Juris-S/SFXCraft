@@ -88,6 +88,28 @@ pub struct UiTokens {
     pub toggle_off_knob: Color32,
     pub toggle_on_knob: Color32,
     pub toggle_border: Option<Color32>,
+
+    // Light search bar (white pill in every theme)
+    pub search_surface: Color32,
+    pub search_divider: Color32,
+    pub search_hint: Color32,
+    pub search_text: Color32,
+    pub search_text_disabled: Color32,
+    pub search_icon: Color32,
+    pub search_row_hover: Color32,
+
+    // Scrims & washes
+    pub scrim: Color32,
+    pub on_scrim: Color32,
+    pub drag_wash: Color32,
+    pub view_tint_starred: Color32,
+
+    // Home cards
+    pub card_badge: Color32,
+    pub card_badge_teal: Color32,
+    pub card_badge_slate: Color32,
+    pub card_badge_dim: Color32,
+    pub card_icon: Color32,
 }
 
 impl UiTokens {
@@ -162,6 +184,28 @@ impl UiTokens {
         toggle_off_knob: Color32::from_rgb(162, 166, 175), // #a2a6af --sfx-muted
         toggle_on_knob: Color32::from_rgb(16, 17, 19), // #101113 --sfx-on-accent
         toggle_border: Some(Color32::from_rgb(101, 107, 118)), // #656b76 --sfx-border-strong
+
+        // Light search bar
+        search_surface: Color32::WHITE,
+        search_divider: Color32::from_rgb(230, 230, 230),
+        search_hint: Color32::from_rgb(153, 153, 153),
+        search_text: Color32::from_rgb(51, 51, 51),
+        search_text_disabled: Color32::from_rgb(178, 178, 178),
+        search_icon: Color32::from_rgb(102, 102, 102),
+        search_row_hover: Color32::from_rgb(235, 235, 235),
+
+        // Scrims & washes
+        scrim: Color32::BLACK,
+        on_scrim: Color32::WHITE,
+        drag_wash: Color32::from_rgba_premultiplied(14, 14, 14, 14),
+        view_tint_starred: rgba(40, 110, 72, 65),
+
+        // Home cards
+        card_badge: Color32::from_rgb(76, 76, 80),
+        card_badge_teal: Color32::from_rgb(56, 94, 108),
+        card_badge_slate: Color32::from_rgb(66, 76, 88),
+        card_badge_dim: Color32::from_rgb(56, 56, 62),
+        card_icon: Color32::from_rgb(230, 230, 234),
     };
 
     /// Modern Blue theme: preserves the original SFXCraft blue desktop palette.
@@ -226,6 +270,28 @@ impl UiTokens {
         toggle_off_knob: Color32::WHITE,
         toggle_on_knob: Color32::WHITE,
         toggle_border: None,
+
+        // Light search bar
+        search_surface: Color32::WHITE,
+        search_divider: Color32::from_rgb(230, 230, 230),
+        search_hint: Color32::from_rgb(153, 153, 153),
+        search_text: Color32::from_rgb(51, 51, 51),
+        search_text_disabled: Color32::from_rgb(178, 178, 178),
+        search_icon: Color32::from_rgb(102, 102, 102),
+        search_row_hover: Color32::from_rgb(235, 235, 235),
+
+        // Scrims & washes
+        scrim: Color32::BLACK,
+        on_scrim: Color32::WHITE,
+        drag_wash: Color32::from_rgba_premultiplied(14, 14, 14, 14),
+        view_tint_starred: rgba(40, 110, 72, 65),
+
+        // Home cards
+        card_badge: Color32::from_rgb(76, 76, 80),
+        card_badge_teal: Color32::from_rgb(56, 94, 108),
+        card_badge_slate: Color32::from_rgb(66, 76, 88),
+        card_badge_dim: Color32::from_rgb(56, 56, 62),
+        card_icon: Color32::from_rgb(230, 230, 234),
     };
 
     pub const fn for_theme(theme: AppTheme) -> Self {

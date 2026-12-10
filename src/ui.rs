@@ -31,6 +31,14 @@ pub const RADIUS_NONE: f32 = 0.0; // square (flat themes)
 pub const RADIUS_XS: f32 = 2.0; // waveform bars, badges, handles
 pub const RADIUS_SM: f32 = 3.0; // small hover chips, close buttons
 pub const RADIUS: f32 = 4.0; // standard radius
+
+// Fixed control sizes (shared so buttons of one kind stay identical)
+pub const SIZE_NAV_BTN: Vec2 = Vec2::new(28.0, 26.0); // back/forward in the search row
+pub const SIZE_STRIP_BTN: Vec2 = Vec2::new(36.0, 24.0); // waveform info strip / player buttons
+pub const SIZE_DIALOG_BTN: Vec2 = Vec2::new(88.0, 28.0); // primary action in popups
+pub const SIZE_SEARCH_MODE_BTN: Vec2 = Vec2::new(44.0, 32.0); // search mode button in the bar
+pub const SIZE_HOME_CARD: Vec2 = Vec2::new(168.0, 196.0); // home grid card
+pub const GAP_CARD_GRID: Vec2 = Vec2::new(16.0, 16.0); // spacing between home cards
 pub const RADIUS_MD: f32 = 6.0; // cards, panels, popups
 pub const RADIUS_LG: f32 = 12.0; // modals, artwork, hero containers
 pub const RADIUS_PILL: f32 = 9.0; // toggle track (18px tall)
@@ -58,7 +66,6 @@ const FL_HEADER_DIVIDER_W: f32 = 1.0;
 /// Column reorder drag: slot marker is accent token, 2px, same inset as the dividers;
 /// the dragged header gets a 0.055 white wash.
 const FL_DRAG_MARKER_W: f32 = 2.0;
-const FL_DRAG_WASH: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
 /// Column resize grip hit width and minimum column width (min lives in core).
 const FL_RESIZE_GRIP_W: f32 = 8.0;
 /// 24x24 icon buttons in the file list top bar (font size cycle).
@@ -1120,7 +1127,7 @@ impl SFXCraftApp {
 
     fn paint_view_tint(&self, ui: &Ui) {
         let tint: Option<Color32> = match &self.current_tab().view {
-            ViewKind::Starred => Some(Color32::from_rgba_unmultiplied(40, 110, 72, 65)),
+            ViewKind::Starred => Some(self.tokens().view_tint_starred),
             ViewKind::UserCollection(cid) => {
                 self.collections.iter().find(|c| c.id == *cid).map(|c| {
                     Color32::from_rgba_unmultiplied(c.color[0], c.color[1], c.color[2], 58)
@@ -1466,6 +1473,7 @@ impl SFXCraftApp {
     }
 
     fn render_search_and_tabs(&mut self, ui: &mut Ui, _now: f64) {
+        let t = self.tokens();
         ui.horizontal_centered(|ui| {
             // Search bar: white container, radius 4, height 32.
             let bar_w = self.settings.search_bar_size.clamp(150.0, 600.0);
@@ -1477,7 +1485,7 @@ impl SFXCraftApp {
             let autocomplete_id = Id::new("search_autocomplete");
             let edit_id = Id::new("search_edit");
             let frame_ir = Frame::none()
-                .fill(Color32::WHITE)
+                .fill(t.search_surface)
                 .rounding(Rounding::same(RADIUS))
                 .inner_margin(Margin {
                     left: 0.0,
@@ -1494,8 +1502,7 @@ impl SFXCraftApp {
                         // 1x32 divider between the mode button and the edit.
                         let (div_rect, _) =
                             ui.allocate_exact_size(Vec2::new(1.0, 32.0), Sense::hover());
-                        ui.painter()
-                            .rect_filled(div_rect, 0.0, Color32::from_rgb(230, 230, 230));
+                        ui.painter().rect_filled(div_rect, 0.0, t.search_divider);
                         let mut query = self.current_tab().search_query.clone();
                         // Per-mode search bar placeholders.
                         let placeholder = match self.settings.search_mode {
@@ -1516,11 +1523,9 @@ impl SFXCraftApp {
                         }
                         let edit = egui::TextEdit::singleline(&mut query)
                             .id(edit_id)
-                            .hint_text(
-                                RichText::new(placeholder).color(Color32::from_rgb(153, 153, 153)),
-                            )
+                            .hint_text(RichText::new(placeholder).color(t.search_hint))
                             // Black at 0.8 alpha on white; placeholder at 0.4.
-                            .text_color(Color32::from_rgb(51, 51, 51))
+                            .text_color(t.search_text)
                             .frame(false)
                             .desired_width(ui.available_width() - reserve);
                         let resp = ui.add(edit);
@@ -1573,11 +1578,11 @@ impl SFXCraftApp {
                             ui.painter().circle_filled(
                                 r.center(),
                                 5.5,
-                                Color32::from_rgba_unmultiplied(0, 0, 0, bg_a),
+                                t.scrim.gamma_multiply(bg_a as f32 / 255.0),
                             );
                             let x_a = if sr.hovered() { 255 } else { 179 };
                             let c = r.center();
-                            let x_col = Color32::from_rgba_unmultiplied(255, 255, 255, x_a);
+                            let x_col = t.on_scrim.gamma_multiply(x_a as f32 / 255.0);
                             let x_stroke = Stroke::new(1.5_f32, x_col);
                             ui.painter().line_segment(
                                 [c - Vec2::new(2.2, 2.2), c + Vec2::new(2.2, 2.2)],
@@ -1602,7 +1607,7 @@ impl SFXCraftApp {
                                 ui.painter().rect_filled(
                                     r,
                                     Rounding::same(RADIUS_SM),
-                                    Color32::from_rgba_unmultiplied(0, 0, 0, 13),
+                                    t.scrim.gamma_multiply(13.0 / 255.0),
                                 );
                             }
                             if sr.has_focus() {
@@ -1624,7 +1629,7 @@ impl SFXCraftApp {
                                 ui.painter().rect_filled(
                                     r,
                                     Rounding::same(RADIUS_SM),
-                                    Color32::from_rgba_unmultiplied(0, 0, 0, 13),
+                                    t.scrim.gamma_multiply(13.0 / 255.0),
                                 );
                             }
                             if sr.has_focus() {
@@ -1739,7 +1744,7 @@ impl SFXCraftApp {
                             se: 4.0,
                         };
                         egui::Frame::none()
-                            .fill(Color32::WHITE)
+                            .fill(t.search_surface)
                             .rounding(bottom_corners)
                             .show(ui, |ui| {
                                 ui.set_width(bar.width());
@@ -1758,7 +1763,7 @@ impl SFXCraftApp {
                                             } else {
                                                 Rounding::same(RADIUS_XS)
                                             },
-                                            Color32::from_rgb(235, 235, 235),
+                                            t.search_row_hover,
                                         );
                                     }
                                     ui.painter().text(
@@ -1766,7 +1771,7 @@ impl SFXCraftApp {
                                         egui::Align2::LEFT_CENTER,
                                         s,
                                         FontId::proportional(FONT_BODY),
-                                        Color32::from_rgb(51, 51, 51),
+                                        t.search_text,
                                     );
                                     if sr.clicked() {
                                         self.recall_search(s);
@@ -1811,7 +1816,7 @@ impl SFXCraftApp {
                         t.text_secondary
                     }))
                     .fill(t.bg_raised)
-                    .min_size(Vec2::new(28.0, 26.0));
+                    .min_size(SIZE_NAV_BTN);
                 if ui.add(gear_btn).on_hover_text("Settings").clicked() {
                     if in_settings {
                         self.navigate_current_tab(ViewKind::Home, "Home");
@@ -1830,7 +1835,7 @@ impl SFXCraftApp {
                 };
                 let wf_btn = egui::Button::new(RichText::new("").size(FONT_H2))
                     .fill(t.bg_raised)
-                    .min_size(Vec2::new(28.0, 26.0));
+                    .min_size(SIZE_NAV_BTN);
                 let wf_resp = ui.add(wf_btn);
                 // Mini waveform, painter-drawn because font coverage for wave
                 // characters is unreliable across the fallback chain.
@@ -1872,10 +1877,11 @@ impl SFXCraftApp {
     }
 
     fn nav_arrow_color(&self, enabled: bool) -> Color32 {
+        let t = self.tokens();
         if enabled {
-            Color32::from_rgb(51, 51, 51)
+            t.search_text
         } else {
-            Color32::from_rgb(178, 178, 178)
+            t.search_text_disabled
         }
     }
 
@@ -1901,21 +1907,16 @@ impl SFXCraftApp {
     /// The 44x32 mode/dots button opening the advanced search popup.
     fn render_advanced_search_button(&mut self, ui: &mut Ui, has_filters: bool, popup_id: Id) {
         let t = self.tokens();
-        let (r, sr) = ui.allocate_exact_size(Vec2::new(44.0, 32.0), Sense::click());
+        let (r, sr) = ui.allocate_exact_size(SIZE_SEARCH_MODE_BTN, Sense::click());
         if sr.hovered() {
-            ui.painter()
-                .rect_filled(r, 0.0, Color32::from_rgb(235, 235, 235));
+            ui.painter().rect_filled(r, 0.0, t.search_row_hover);
         }
         // Keyboard focus ring, inset so the bar frame does not clip it.
         if sr.has_focus() {
             paint_focus_ring(ui, r.shrink(1.0), RADIUS, &t);
         }
         // hasFilters tints the icon; otherwise 0.6 black on white.
-        let tint = if has_filters {
-            t.accent
-        } else {
-            Color32::from_rgb(102, 102, 102)
-        };
+        let tint = if has_filters { t.accent } else { t.search_icon };
         // Magnifier mode icon, 18x18 box at the button's left margin 8.
         let mc = r.left_center() + Vec2::new(15.0, 0.0);
         ui.painter()
@@ -2224,7 +2225,7 @@ impl SFXCraftApp {
                                 ui.spacing_mut().item_spacing.x = 8.0;
                                 if ui
                                     .add_sized(
-                                        Vec2::new(88.0, 28.0),
+                                        SIZE_DIALOG_BTN,
                                         egui::Button::new(
                                             RichText::new("Search")
                                                 .size(FONT_BODY)
@@ -2249,7 +2250,7 @@ impl SFXCraftApp {
                                 }
                                 if ui
                                     .add_sized(
-                                        Vec2::new(88.0, 28.0),
+                                        SIZE_DIALOG_BTN,
                                         egui::Button::new(
                                             RichText::new("Reset")
                                                 .size(FONT_BODY)
@@ -2887,17 +2888,11 @@ impl SFXCraftApp {
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
-                if home_card(ui, "Starred", "star", Color32::from_rgb(76, 76, 80), &t) {
+                ui.spacing_mut().item_spacing = GAP_CARD_GRID;
+                if home_card(ui, "Starred", "star", t.card_badge, &t) {
                     self.navigate_current_tab(ViewKind::Starred, "Starred");
                 }
-                if home_card(
-                    ui,
-                    "My Collections",
-                    "globe",
-                    Color32::from_rgb(76, 76, 80),
-                    &t,
-                ) {
+                if home_card(ui, "My Collections", "globe", t.card_badge, &t) {
                     self.navigate_current_tab(ViewKind::MyCollectionsGrid, "My Collections");
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -2905,7 +2900,7 @@ impl SFXCraftApp {
                     ui,
                     "Curated Collections",
                     "wave_circle",
-                    Color32::from_rgb(56, 94, 108),
+                    t.card_badge_teal,
                     &t,
                 ) {
                     self.navigate_current_tab(
@@ -2923,20 +2918,14 @@ impl SFXCraftApp {
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
-                if home_card(ui, "Local", "drive", Color32::from_rgb(76, 76, 80), &t) {
+                ui.spacing_mut().item_spacing = GAP_CARD_GRID;
+                if home_card(ui, "Local", "drive", t.card_badge, &t) {
                     self.navigate_current_tab(ViewKind::AllLocal, "Local");
                 }
-                if home_card(
-                    ui,
-                    "Add Folder",
-                    "folder_plus",
-                    Color32::from_rgb(66, 76, 88),
-                    &t,
-                ) {
+                if home_card(ui, "Add Folder", "folder_plus", t.card_badge_slate, &t) {
                     self.add_local_folder_dialog(now);
                 }
-                if home_card(ui, "Settings", "sliders", Color32::from_rgb(70, 70, 76), &t) {
+                if home_card(ui, "Settings", "sliders", t.card_badge, &t) {
                     self.navigate_current_tab(
                         ViewKind::Settings(SettingsSection::Appearance),
                         "Settings",
@@ -2970,7 +2959,7 @@ impl SFXCraftApp {
         let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
+                ui.spacing_mut().item_spacing = GAP_CARD_GRID;
                 for c in curated {
                     let tex = self.avatar_cache.get_or_load(&ctx, art, c.name);
                     if curated_card(ui, &c, tex.as_ref(), &t) {
@@ -3008,7 +2997,7 @@ impl SFXCraftApp {
         let ctx = ui.ctx().clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(16.0, 16.0);
+                ui.spacing_mut().item_spacing = GAP_CARD_GRID;
                 for c in cols {
                     let tex = self.avatar_cache.get_or_load(&ctx, art, &c.name);
                     if collection_sphere_card(
@@ -3025,13 +3014,7 @@ impl SFXCraftApp {
                         );
                     }
                 }
-                if home_card(
-                    ui,
-                    "+ New Collection",
-                    "folder_plus",
-                    Color32::from_rgb(56, 56, 62),
-                    &t,
-                ) {
+                if home_card(ui, "+ New Collection", "folder_plus", t.card_badge_dim, &t) {
                     self.show_new_collection_modal = true;
                 }
             });
@@ -3149,9 +3132,13 @@ impl SFXCraftApp {
         let auto_w = |ui: &Ui, c: FileColumn| -> f32 {
             let label = format!("{}  ▼", c.label().to_uppercase());
             let tw = ui.fonts(|f| {
-                f.layout_no_wrap(label, FontId::proportional(FONT_SMALL), Color32::WHITE)
-                    .size()
-                    .x
+                f.layout_no_wrap(
+                    label,
+                    FontId::proportional(FONT_SMALL),
+                    Color32::PLACEHOLDER,
+                )
+                .size()
+                .x
             });
             c.default_width().max((tw + 20.0).ceil())
         };
@@ -3269,7 +3256,11 @@ impl SFXCraftApp {
                                 };
                                 // Dim the dragged header and mark the slot with a line the
                                 // same inset as the dividers so it sits on top of one cleanly.
-                                ui.painter().rect_filled(r, Rounding::ZERO, FL_DRAG_WASH);
+                                ui.painter().rect_filled(
+                                    r,
+                                    Rounding::ZERO,
+                                    self.tokens().drag_wash,
+                                );
                                 ui.painter().vline(
                                     line_x,
                                     (hrect.top() + FL_HEADER_DIVIDER_INSET)
@@ -4150,7 +4141,7 @@ impl SFXCraftApp {
         c.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
         if icon_button(
             &mut c,
-            Vec2::new(36.0, 24.0),
+            SIZE_STRIP_BTN,
             PlayIcon::Rewind,
             ButtonStyle::Bare,
             "Rewind",
@@ -4193,7 +4184,7 @@ impl SFXCraftApp {
         });
         let opts = icon_button(
             &mut c,
-            Vec2::new(36.0, 24.0),
+            SIZE_STRIP_BTN,
             PlayIcon::Options,
             ButtonStyle::Bare,
             "Options",
@@ -4249,7 +4240,7 @@ impl SFXCraftApp {
         l.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
         icon_button(
             &mut l,
-            Vec2::new(36.0, 24.0),
+            SIZE_STRIP_BTN,
             PlayIcon::FindSimilar,
             ButtonStyle::Disabled,
             "Find Similar (not available yet)",
@@ -5518,7 +5509,7 @@ fn sidebar_row_resp(
 }
 
 fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32, t: &UiTokens) -> bool {
-    let size = Vec2::new(168.0, 196.0);
+    let size = SIZE_HOME_CARD;
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let bg = if resp.hovered() {
         t.bg_hover
@@ -5539,7 +5530,7 @@ fn home_card(ui: &mut Ui, title: &str, icon: &str, badge_color: Color32, t: &UiT
         p.rect_filled(sq, 10.0, badge_color);
     }
 
-    let stroke = Stroke::new(2.0_f32, Color32::from_rgb(230, 230, 234));
+    let stroke = Stroke::new(2.0_f32, t.card_icon);
     match icon {
         "star" => {
             let mut pts = Vec::with_capacity(10);
@@ -5699,7 +5690,7 @@ fn curated_card(
         p.circle_stroke(
             center,
             54.0,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
+            Stroke::new(1.0_f32, t.card_icon.gamma_multiply(28.0 / 255.0)),
         );
     }
 
@@ -5758,7 +5749,7 @@ fn collection_sphere_card(
         p.circle_filled(
             Pos2::new(center.x - 14.0, center.y - 14.0),
             28.0,
-            Color32::from_rgba_unmultiplied(255, 255, 255, 48),
+            t.card_icon.gamma_multiply(48.0 / 255.0),
         );
         p.text(
             Pos2::new(rect.left() + 14.0, rect.bottom() - 26.0),

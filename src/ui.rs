@@ -108,6 +108,14 @@ pub const FONT_H2: f32 = 14.0; // 14px headers, alert rows
 pub const FONT_TITLE: f32 = 16.0; // 16px groupbox headings
 /// Sidebar panel widths for the minimized mode (include 10px side margins).
 const SIDEBAR_MINI_W: f32 = 52.0;
+const SIDEBAR_MIN_W: f32 = 200.0;
+const SIDEBAR_MAX_W: f32 = 340.0;
+const SIDEBAR_DEFAULT_W: f32 = 250.0;
+const SIDEBAR_ANIM_SECS: f32 = 0.18;
+/// Hit area and drawn thickness of a splitter handle.
+const SPLITTER_HIT: f32 = 6.0;
+const SPLITTER_LINE: f32 = 2.0;
+const SPLITTER_FADE_SECS: f32 = 0.12;
 pub const FONT_SMALL: f32 = 10.0; // 10px pills, small controls, section labels
 pub const FONT_MENU_BAR: f32 = 11.0; // QMenuBar font-size 11px
 
@@ -155,6 +163,9 @@ pub struct SFXCraftApp {
     pub player_compact: bool,
     pub player_normal_h: f32,
     pub player_drag_h: Option<f32>,
+    /// Sidebar width when expanded (session only) and whether its edge is being dragged.
+    pub sidebar_w: f32,
+    pub sidebar_dragging: bool,
     pub show_new_collection_modal: bool,
     pub show_about_modal: bool,
     pub show_shortcuts_modal: bool,
@@ -341,6 +352,8 @@ impl SFXCraftApp {
             player_compact: false,
             player_normal_h: PLAYER_NORMAL_H,
             player_drag_h: None,
+            sidebar_w: SIDEBAR_DEFAULT_W,
+            sidebar_dragging: false,
             show_new_collection_modal: false,
             show_about_modal: false,
             show_shortcuts_modal: false,
@@ -1075,40 +1088,48 @@ impl SFXCraftApp {
             self.settings.sidebar_mode = SidebarMode::Main;
         }
         let mode = self.settings.sidebar_mode;
-        let mut panel = egui::SidePanel::left("left_sidebar").frame(
-            Frame::new()
-                .fill(t.bg_sidebar)
-                .inner_margin(Margin::symmetric(10, 8))
-                .stroke(Stroke::new(1.0_f32, t.border_sidebar)),
-        );
-        panel = match mode {
-            SidebarMode::Minimized => panel.resizable(false).exact_width(SIDEBAR_MINI_W),
-            _ => panel
-                .resizable(true)
-                .default_width(250.0)
-                .min_width(200.0)
-                .max_width(340.0),
+        // Width is always driven by us: it eases between the rail and the user's width, and
+        // snaps while the edge is being dragged.
+        let target_w = if mode == SidebarMode::Minimized {
+            SIDEBAR_MINI_W
+        } else {
+            self.sidebar_w
         };
-        panel.show(ctx, |ui| {
-            if in_settings {
-                self.render_settings_sidebar(ui);
-                return;
-            }
-            match mode {
-                SidebarMode::Main => {
-                    self.render_sidebar_mode_toggle(ui, &t);
-                    self.render_main_sidebar(ui, now);
+        let anim_time = if self.sidebar_dragging {
+            0.0
+        } else {
+            SIDEBAR_ANIM_SECS
+        };
+        let shown_w = ctx.animate_value_with_time(Id::new("sidebar_w"), target_w, anim_time);
+        // While the width eases, only the mode button is drawn: relaying rows out at
+        // in-between widths (and swapping layouts) is what made the sidebar flicker.
+        let animating = (shown_w - target_w).abs() > 0.5;
+        egui::SidePanel::left("left_sidebar")
+            .frame(
+                Frame::new()
+                    .fill(t.bg_sidebar)
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .stroke(Stroke::new(1.0_f32, t.border_sidebar)),
+            )
+            .resizable(false)
+            .exact_width(shown_w)
+            .show(ctx, |ui| {
+                if mode != SidebarMode::Minimized {
+                    self.render_sidebar_grip(ui, &t);
                 }
-                SidebarMode::NavOnly => {
-                    self.render_sidebar_mode_toggle(ui, &t);
-                    self.render_nav_sidebar(ui, false);
+                if in_settings {
+                    self.render_settings_sidebar(ui);
+                    return;
                 }
-                SidebarMode::Minimized => {
-                    self.render_sidebar_mode_toggle(ui, &t);
-                    self.render_nav_sidebar(ui, true);
+                self.render_sidebar_mode_toggle(ui, &t);
+                if animating {
+                    return;
                 }
-            }
-        });
+                match mode {
+                    SidebarMode::Main => self.render_main_sidebar(ui, now),
+                    _ => self.render_nav_sidebar(ui, mode == SidebarMode::Minimized),
+                }
+            });
 
         // 5. Main Central Workspace
         egui::CentralPanel::default()
@@ -2414,7 +2435,14 @@ impl SFXCraftApp {
         // Minimized centres it in the narrow rail; otherwise it sits at the right edge.
         let size = Vec2::splat(24.0);
         let (rect, resp) = if mode == SidebarMode::Minimized {
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::click())
+            // Full-width row for layout, but the hit/hover area is only the glyph square.
+            let (row, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
+            let rect = Rect::from_center_size(row.center(), size);
+            (
+                rect,
+                ui.interact(rect, Id::new("sidebar_mode_toggle"), Sense::click()),
+            )
         } else {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                 ui.allocate_exact_size(size, Sense::click())
@@ -3901,6 +3929,26 @@ impl SFXCraftApp {
         }
     }
 
+    /// Drag the sidebar's right edge to resize it.
+    fn render_sidebar_grip(&mut self, ui: &mut Ui, t: &UiTokens) {
+        let inner = ui.max_rect();
+        // The panel frame adds a 10px side margin and 8px vertical margin around `inner`.
+        let right = inner.right() + 10.0;
+        let grip = Rect::from_min_max(
+            egui::pos2(right - SPLITTER_HIT, inner.top() - 8.0),
+            egui::pos2(right, inner.bottom() + 8.0),
+        );
+        let resp = ui
+            .interact(grip, Id::new("sidebar_grip"), Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        paint_splitter_handle(ui, t, &resp, true);
+        self.sidebar_dragging = resp.dragged();
+        if resp.dragged() {
+            self.sidebar_w =
+                (self.sidebar_w + resp.drag_delta().x).clamp(SIDEBAR_MIN_W, SIDEBAR_MAX_W);
+        }
+    }
+
     fn render_player_resize_grip(&mut self, ui: &mut Ui) {
         // Drag the top edge to resize; below the NORMAL threshold the pane snaps to compact.
         let panel = ui.max_rect();
@@ -3908,6 +3956,8 @@ impl SFXCraftApp {
         let resp = ui
             .interact(grip, Id::new("player_grip"), Sense::drag())
             .on_hover_cursor(egui::CursorIcon::ResizeVertical);
+        let t = self.tokens();
+        paint_splitter_handle(ui, &t, &resp, false);
         if resp.dragged() {
             let cur = self.player_drag_h.unwrap_or(panel.height());
             self.player_drag_h =
@@ -6570,4 +6620,30 @@ mod tests {
             }
         }
     }
+}
+
+/// Accent line that fades in over a splitter's grip while it is hovered or dragged.
+/// `vertical` is a line running top to bottom (a sidebar edge).
+fn paint_splitter_handle(ui: &Ui, t: &UiTokens, resp: &egui::Response, vertical: bool) {
+    let on = resp.hovered() || resp.dragged();
+    let k = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("fade"), on, SPLITTER_FADE_SECS);
+    if k <= 0.0 {
+        return;
+    }
+    let r = resp.rect;
+    let line = if vertical {
+        Rect::from_center_size(
+            r.right_center() - Vec2::new(SPLITTER_LINE * 0.5, 0.0),
+            Vec2::new(SPLITTER_LINE, r.height()),
+        )
+    } else {
+        Rect::from_center_size(
+            r.center_top() + Vec2::new(0.0, SPLITTER_LINE * 0.5),
+            Vec2::new(r.width(), SPLITTER_LINE),
+        )
+    };
+    ui.painter()
+        .rect_filled(line, 0.0, t.accent.gamma_multiply(k));
 }

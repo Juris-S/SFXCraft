@@ -46,7 +46,11 @@ pub const RADIUS_PILL: f32 = 9.0; // toggle track (18px tall)
 pub const MODAL_W: f32 = 360.0; // modal content width
 pub const MODAL_BTN_W: f32 = 88.0; // modal action button min width
 pub const MODAL_BTN_H: f32 = 30.0; // modal action button height
-                                   // Player pane geometry.
+pub const TOOLTIP_MAX_W: f32 = 360.0; // metadata hover card max content width
+pub const TOOLTIP_LABEL_W: f32 = 96.0; // metadata hover card label column min width
+pub const GAP_KV_GRID: Vec2 = Vec2::new(16.0, 4.0); // key/value grid spacing (matches shortcuts grid)
+pub const GAP_SECTION: f32 = 8.0; // space around a section divider in hover cards
+                                  // Player pane geometry.
 /// Window heights: at or below `COMPACT_APP_H` the app switches to its compact layout.
 pub const MIN_WINDOW_H: f32 = 300.0;
 pub const COMPACT_APP_H: f32 = 375.0;
@@ -3540,6 +3544,11 @@ impl SFXCraftApp {
                             let popup_id = ui.id().with(("fl_popup", row));
                             let menu_open = custom_popup_open(ui.ctx(), popup_id);
                             let hovered = resp.hovered() || menu_open;
+                            if !s.metadata.is_empty() {
+                                let groups = metadata_groups(&s.metadata);
+                                resp.clone()
+                                    .on_hover_ui(|ui| render_metadata_card(ui, &groups, &t));
+                            }
                             let rounding = CornerRadius {
                                 nw: if row == 0 { 4 } else { 0 },
                                 ne: if row == 0 { 4 } else { 0 },
@@ -6608,6 +6617,23 @@ fn route_combo(ui: &mut egui::Ui, id: &str, slot: &mut RouteTarget) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn metadata_groups_skip_empty_groups_and_rows() {
+        assert!(metadata_groups(&SoundMetadata::default()).is_empty());
+        let m = SoundMetadata {
+            category: "DOORS".into(),
+            artist: "Jo".into(),
+            originator_date: "2026-12-13".into(),
+            ..Default::default()
+        };
+        let g = metadata_groups(&m);
+        let titles: Vec<_> = g.iter().map(|(t, _)| *t).collect();
+        assert_eq!(titles, ["Library", "Recording", "Tags"]);
+        assert_eq!(g[0].1, [("Category", "DOORS".to_string())]);
+        assert_eq!(g[1].1, [("Origination", "2026-12-13".to_string())]);
+        assert_eq!(g[2].1, [("Artist", "Jo".to_string())]);
+    }
+
     use super::*;
 
     #[test]
@@ -6732,4 +6758,90 @@ fn paint_modal_dim(ctx: &egui::Context, t: &UiTokens, open: bool) {
             ui.painter()
                 .rect_filled(screen, 0.0, t.scrim.gamma_multiply(MODAL_DIM_ALPHA * k));
         });
+}
+
+/// One titled block of (label, value) rows in the metadata hover card.
+type MetaGroup = (&'static str, Vec<(&'static str, String)>);
+
+/// Non-empty embedded metadata, grouped for the hover card. Empty groups are dropped.
+fn metadata_groups(m: &SoundMetadata) -> Vec<MetaGroup> {
+    let origination = format!("{} {}", m.originator_date, m.originator_time);
+    let spec: [(&'static str, Vec<(&'static str, &str)>); 3] = [
+        (
+            "Library",
+            vec![
+                ("Description", &m.bext_description),
+                ("Category", &m.category),
+                ("Subcategory", &m.subcategory),
+                ("User category", &m.user_category),
+                ("CatID", &m.cat_id),
+            ],
+        ),
+        (
+            "Recording",
+            vec![
+                ("Scene", &m.scene),
+                ("Take", &m.take),
+                ("Tape", &m.tape),
+                ("Comment", &m.user_comment),
+                ("Originator", &m.originator),
+                ("Origination", origination.trim()),
+            ],
+        ),
+        (
+            "Tags",
+            vec![
+                ("Title", &m.title),
+                ("Artist", &m.artist),
+                ("Album", &m.album),
+                ("Year", &m.year),
+                ("Genre", &m.genre),
+                ("Comment", &m.comment),
+            ],
+        ),
+    ];
+    spec.into_iter()
+        .map(|(title, rows)| {
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(l, v)| (l, v.to_string()))
+                .collect();
+            (title, rows)
+        })
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect()
+}
+
+/// Hover card body: a section header per group, divided by a border line, with a
+/// label/value grid under each. Frame comes from the themed tooltip style.
+fn render_metadata_card(ui: &mut Ui, groups: &[MetaGroup], t: &UiTokens) {
+    ui.set_max_width(TOOLTIP_MAX_W);
+    for (i, (title, rows)) in groups.iter().enumerate() {
+        if i > 0 {
+            ui.add_space(GAP_SECTION);
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(rect, 0.0, t.border);
+            ui.add_space(GAP_SECTION);
+        }
+        ui.label(
+            RichText::new(*title)
+                .size(FONT_BODY)
+                .color(t.text_secondary)
+                .strong(),
+        );
+        ui.add_space(GAP_KV_GRID.y);
+        egui::Grid::new(ui.id().with(("meta_card", *title)))
+            .num_columns(2)
+            .min_col_width(TOOLTIP_LABEL_W)
+            .spacing(GAP_KV_GRID)
+            .show(ui, |ui| {
+                for (label, value) in rows {
+                    ui.label(RichText::new(*label).size(FONT_BODY).color(t.text_muted));
+                    ui.label(RichText::new(value).size(FONT_BODY).color(t.text_primary));
+                    ui.end_row();
+                }
+            });
+    }
 }

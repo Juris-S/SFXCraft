@@ -49,6 +49,43 @@ pub struct SoundItem {
     pub ucs_code: String,
     pub file_format: String,
     pub is_local_disk: bool,
+    /// Embedded file metadata (BWF/iXML/INFO/ID3/Vorbis). Empty for synth and demo items.
+    #[serde(default)]
+    pub metadata: SoundMetadata,
+}
+
+/// Metadata read from inside an audio file. Read-only; source files are never modified.
+/// Every field is empty when the file does not carry it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundMetadata {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub year: String,
+    pub genre: String,
+    pub comment: String,
+    /// BWF `bext` description.
+    pub bext_description: String,
+    pub originator: String,
+    pub originator_date: String,
+    pub originator_time: String,
+    /// BWF time reference (sample count since midnight).
+    pub time_reference: Option<u64>,
+    /// iXML CATEGORY / SUBCATEGORY / USER_CATEGORY / CATID.
+    pub category: String,
+    pub subcategory: String,
+    pub user_category: String,
+    pub cat_id: String,
+    pub scene: String,
+    pub take: String,
+    pub tape: String,
+    pub user_comment: String,
+}
+
+impl SoundMetadata {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl SoundItem {
@@ -1045,6 +1082,7 @@ pub fn build_demo_library() -> Vec<SoundItem> {
             ucs_code: ucs.to_string(),
             file_format: "wav".to_string(),
             is_local_disk: false,
+            metadata: SoundMetadata::default(),
         });
     };
 
@@ -1446,6 +1484,7 @@ mod search_scope_tests {
             ucs_code: "EXPL".to_string(),
             file_format: "wav".to_string(),
             is_local_disk: false,
+            metadata: SoundMetadata::default(),
         }
     }
 

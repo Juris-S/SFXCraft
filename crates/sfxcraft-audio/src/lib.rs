@@ -1,5 +1,12 @@
 use serde::{Deserialize, Serialize};
-use sfxcraft_core::{ChannelMode, ChannelRouting, SoundItem};
+use sfxcraft_core::{ChannelMode, ChannelRouting, SoundItem, SoundMetadata};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod metadata;
+
+/// Bump when the scanner starts extracting more per-file data; cached entries with an
+/// older value are re-probed once on the next scan.
+pub const SCAN_DATA_VERSION: u8 = 1;
 use sfxcraft_dsp::{synthesize_sound, DecodedAudio};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,6 +19,9 @@ pub struct CachedEntry {
     pub mtime_ns: u128,
     pub len: u64,
     pub item: SoundItem,
+    /// [`SCAN_DATA_VERSION`] this entry was probed with (0 for pre-metadata caches).
+    #[serde(default)]
+    pub data_version: u8,
 }
 
 /// Previous scan results keyed by file path.
@@ -537,7 +547,10 @@ mod native_engine {
             .map(|path| {
                 let (mtime_ns, len) = file_stamp(path);
                 if let Some(hit) = prev.get(path) {
-                    if hit.mtime_ns == mtime_ns && hit.len == len {
+                    if hit.mtime_ns == mtime_ns
+                        && hit.len == len
+                        && hit.data_version == SCAN_DATA_VERSION
+                    {
                         return hit.clone();
                     }
                 }
@@ -546,6 +559,7 @@ mod native_engine {
                     mtime_ns,
                     len,
                     item: probe_sound_item(root, &pack_name, path),
+                    data_version: SCAN_DATA_VERSION,
                 }
             })
             .collect();
@@ -599,6 +613,26 @@ mod native_engine {
             .to_string();
 
         let (dur, sr, bd, ch) = probe_audio_file(path, &ext).unwrap_or((2.0, 44100, 16, 2));
+        let metadata = read_embedded_metadata(path, &ext);
+        let description = [
+            &metadata.bext_description,
+            &metadata.user_comment,
+            &metadata.comment,
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .cloned()
+        .unwrap_or_default();
+        let category = if metadata.category.is_empty() {
+            category
+        } else {
+            metadata.category.clone()
+        };
+        let ucs_code = if is_ucs_cat_id(&metadata.cat_id) {
+            metadata.cat_id.clone()
+        } else {
+            "LOCAL".to_string()
+        };
 
         SoundItem {
             id: format!("file:{}", path.display()),
@@ -612,12 +646,28 @@ mod native_engine {
             pack_name: pack_name.to_string(),
             subfolder: subfolder.clone(),
             library_path: format!("{}/{}", pack_name, subfolder),
-            description: String::new(),
+            description,
             category,
-            ucs_code: "LOCAL".to_string(),
+            ucs_code,
             file_format: ext,
             is_local_disk: true,
+            metadata,
         }
+    }
+
+    /// Embedded metadata (BWF/iXML/INFO/ID3/Vorbis). Never fails; unreadable tags are empty.
+    pub fn read_embedded_metadata(path: &Path, ext: &str) -> SoundMetadata {
+        super::metadata::read(path, ext)
+    }
+
+    /// True for a UCS CatID shape such as `DOORWood`: ASCII letters only, an upper-case
+    /// category prefix, at least one lower-case letter in the subcategory part.
+    pub fn is_ucs_cat_id(s: &str) -> bool {
+        s.len() >= 5
+            && s.len() <= 40
+            && s.bytes().all(|b| b.is_ascii_alphabetic())
+            && s.bytes().take(2).all(|b| b.is_ascii_uppercase())
+            && s.bytes().any(|b| b.is_ascii_lowercase())
     }
 }
 
@@ -685,6 +735,14 @@ mod wasm_engine {
 
     pub fn scan_local_folder(_root: &Path) -> Vec<SoundItem> {
         Vec::new()
+    }
+
+    pub fn read_embedded_metadata(_path: &Path, _ext: &str) -> SoundMetadata {
+        SoundMetadata::default()
+    }
+
+    pub fn is_ucs_cat_id(_s: &str) -> bool {
+        false
     }
 
     pub fn scan_local_folder_cached(
